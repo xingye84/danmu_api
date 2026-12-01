@@ -578,17 +578,25 @@ export default class IqiyiSource extends BaseSource {
   }
 
   /**
-   * 补齐分集标题缺失的集数，集数置于作品名后面，与接口自带集数的分集保持同一格式；
-   * 接口未提供集号时不补集数，保持标题原样
+   * 使分集标题中的集号与专辑声明的集号一致：标题缺集数时补齐、集数与声明不符时改写，
+   * 集数置于作品名后面，与接口自带集数的分集保持同一格式；
+   * 接口未提供集号时标题保持原样（接口偶发把个别分集的标题集号写错，如声明第 182 集而标题写第 183 集）
    * @param {string} title - 分集标题
    * @param {string} animeTitle - 所属作品名
-   * @param {number|null} order - 集号
-   * @returns {string} 含集数的分集标题
+   * @param {number|null} order - 专辑声明的集号
+   * @returns {string} 含正确集数的分集标题
    */
   _ensureEpisodeNumber(title, animeTitle, order) {
-    if (extractEpisodeNumberFromTitle(title) !== null || hasIqiyiEpisodeNumber(title)) return title;
     const episodeNumber = this._resolveEpisodeOrder(order);
     if (episodeNumber === null) return title;
+    const episodePattern = /(第\s*)(\d+)(\s*[集话回])/;
+    const numberedTitle = title.match(episodePattern);
+    if (numberedTitle) {
+      if (Number(numberedTitle[2]) === episodeNumber) return title;
+      return title.replace(episodePattern, (_match, prefix, _number, unit) => `${prefix}${episodeNumber}${unit}`);
+    }
+    // 保留综艺期号与分段标记，以及接口自带的其他集号写法。
+    if (hasIqiyiEpisodeNumber(title) || extractEpisodeNumberFromTitle(title) !== null) return title;
     // 作品名去掉年份与类型后缀后再与分集标题比对，避免拼接出来的名字对不上
     const animeName = extractAnimeTitle(animeTitle || "");
     const prefix = animeName && title.startsWith(animeName) ? animeName : "";

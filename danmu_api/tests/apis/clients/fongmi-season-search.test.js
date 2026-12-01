@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Globals, globals } from '../../../configs/globals.js';
 import { getFongmiDanmaku } from '../../../apis/clients/fongmi-api.js';
+import { searchFongmiAnimeBySourcePreference } from '../../../apis/clients/fongmi-source-preference.js';
 import { getSourceByKey } from '../../../sources/registry.js';
+import { setSearchCache } from '../../../utils/cache-util.js';
 
 function resetState(strict = false) {
   Globals.init({ LOG_LEVEL: 'error', ENABLE_ANIME_EPISODE_FILTER: 'false', STRICT_TITLE_MATCH: String(strict) });
@@ -88,4 +90,36 @@ test('configured platform ranking keeps the manually corrected FongMi title and 
   assert.equal(items.length, 1);
   assert.match(items[0].name, /^手动确认剧名/);
   assert.equal(getSourceByKey('tencent').search.mock.callCount(), 0);
+});
+
+test('FongMi retries an empty remembered source and keeps its season fallback cache separate', async t => {
+  resetState();
+  const title = '测试剧';
+  globals.lastSelectMap.set(title, { sourceBySeason: { default: 'youku' } });
+  setSearchCache(title, [{ animeId: 100, animeTitle: title, source: 'tencent' }]);
+  setSearchCache(`${title}_S1`, [{ animeId: 100, animeTitle: title, source: 'tencent' }]);
+
+  const source = getSourceByKey('youku');
+  let available = false;
+  t.mock.method(source, 'search', async () => available
+    ? [{ title, mediaId: 'remembered-anime', type: '电视剧', year: 2026 }]
+    : []);
+  t.mock.method(source, 'getEpisodes', async () => [
+    { id: 'remembered-episode', title: '第1集', displayName: '第1集', link: 'https://v.youku.com/v_show/id_remembered.html' }
+  ]);
+
+  const url = new URL('https://test.invalid/api/v2/search/anime');
+  url.searchParams.set('keyword', title);
+  const search = async () => (await searchFongmiAnimeBySourcePreference(url, null, null, new Map())).json();
+  assert.deepEqual((await search()).animes, []);
+
+  available = true;
+  const { animes } = await search();
+  assert.equal(animes.length, 1);
+  assert.equal(animes[0].source, 'youku');
+
+  url.searchParams.set('season', '1');
+  assert.deepEqual((await search()).animes, animes);
+  assert.equal(source.search.mock.callCount(), 2);
+  assert.equal(globals.searchCache.get(`${title}_S1`).results[0].source, 'tencent');
 });

@@ -4,9 +4,9 @@ import assert from 'node:assert';
 import IqiyiSource from '../../sources/iqiyi.js';
 import { prepareIqiyiFongmiEpisodes } from '../../utils/iqiyi-concat-util.js';
 
-const buildTitle = (epData) => IqiyiSource.prototype._buildEpisodeTitle.call({}, epData);
-const ensureNumber = (title, animeTitle, order) =>
-  IqiyiSource.prototype._ensureEpisodeNumber.call({}, title, animeTitle, order);
+const iqiyi = new IqiyiSource();
+const buildTitle = (epData) => iqiyi._buildEpisodeTitle(epData);
+const ensureNumber = (title, animeTitle, order) => iqiyi._ensureEpisodeNumber(title, animeTitle, order);
 
 test('iqiyi removes overlapping subtitle text', () => {
   assert.strictEqual(
@@ -29,11 +29,11 @@ test('iqiyi removes overlapping subtitle text', () => {
   );
 });
 
-test('iqiyi does not add 第0集 to variety episode titles', () => {
-  assert.strictEqual(
-    ensureNumber('第3期上(一) 孙红雷宋亚轩绝美乔装', '萌探探探案第1季', 0),
-    '第3期上(一) 孙红雷宋亚轩绝美乔装'
-  );
+test('iqiyi preserves the issue number and part label of variety episodes', () => {
+  const title = '第3期上(一) 孙红雷宋亚轩绝美乔装';
+  for (const order of [0, 8]) {
+    assert.strictEqual(ensureNumber(title, '萌探探探案第1季', order), title);
+  }
 });
 
 test('iqiyi split titles remove the repeated whole-episode subtitle prefix', () => {
