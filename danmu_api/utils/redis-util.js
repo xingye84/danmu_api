@@ -3,6 +3,7 @@ import { log } from './log-util.js'
 import { simpleHash, serializeValue } from "./codec-util.js";
 import { loadFavorites } from './favorite-util.js';
 import { queryCacheKeys, canPersistCacheKey, cacheSnapshotValue, restoreQueryCache, getLocalCaches, judgeLocalCacheValid } from './cache-util.js';
+import { readUpstashQueryValues, upstashQueryKeys } from './upstash-request-details.js';
 
 let initializing = null;
 let persistentCachesInitializing = null;
@@ -256,13 +257,13 @@ export async function getRedisCaches({ queriesOnly = false, restored = {} } = {}
   const pending = initializing = (async () => {
     let success = true;
     try {
-      await restoreQueryCache('upstash', async keys => {
+      await restoreQueryCache('upstash', queryKeys => readUpstashQueryValues(queryKeys, globals.deployPlatform, async keys => {
         const results = await runPipeline(keys.map(key => ['GET', key]), { timeoutMs: 5000 });
         if (!isCurrentConnection(version, connectionKey)) throw new Error('Redis 连接已切换');
         const values = readPipelineValues(results, keys.length);
         globals.redisValid = true;
         return values;
-      }, globals.upstashHashes, restored, () => isCurrentConnection(version, connectionKey));
+      }), globals.upstashHashes, restored, () => isCurrentConnection(version, connectionKey));
     } catch (error) {
       log('error', `[system] [redis] 查询缓存恢复失败: ${error.message}`);
       success = false;
@@ -332,7 +333,8 @@ export async function updateRedisCaches({ keys, force = false, timeoutMs } = {})
     const updates = [];
 
     // 检查每个变量的哈希值
-    const variables = [...queryCacheKeys, 'favoriteCache'].filter(key => (!keys || keys.includes(key)) && (force || canPersistCacheKey(key, 'upstash'))).map(key => ({ key, value: cacheSnapshotValue(key) }));
+    const queryKeys = upstashQueryKeys(queryCacheKeys, globals.deployPlatform);
+    const variables = [...queryKeys, 'favoriteCache'].filter(key => (!keys || keys.includes(key)) && (force || canPersistCacheKey(key, 'upstash'))).map(key => ({ key, value: cacheSnapshotValue(key) }));
 
     for (const { key, value } of variables) {
       const serializedValue = serializeValue(key, value);
