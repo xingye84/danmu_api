@@ -123,3 +123,51 @@ for (const { description, cachedLinks, explicit = true, input = '第12集', cach
     }]);
   });
 }
+
+const variety = {
+  animeId: 2726332,
+  bangumiId: 'mzc00200lk7yd24',
+  animeTitle: '一饭封神2(2026)【综艺】from tencent',
+  source: 'tencent',
+  type: '综艺'
+};
+const upper = { id: 11278, title: '【qq】 第3期上：爆改经典菜→小厨绝地求生', url: 'https://v.qq.com/x/cover/test/upper.html' };
+const lower = { id: 11279, title: '【qq】 第3期下：爆改经典菜', url: 'https://v.qq.com/x/cover/test/lower.html' };
+const datedUpper = { ...upper, title: `${upper.title} 2026-08-12期` };
+
+for (const { description, cachedLinks, expected } of [
+  { description: 'matches an undated episode by issue and part', cachedLinks: [lower, upper], expected: upper },
+  { description: 'matches the date and part', cachedLinks: [lower, datedUpper], expected: datedUpper },
+  { description: 'searches again when the cached date conflicts', cachedLinks: [{ ...upper, title: `${upper.title} 2026-07-29期` }] },
+  { description: 'searches again when two versions match the issue and part', cachedLinks: [upper, { ...lower, title: '【qq】 第3期上：加更' }] },
+  { description: 'searches again when the requested part is missing', cachedLinks: [lower] }
+]) {
+  test(`FongMi dated manual preference ${description}`, async t => {
+    resetState();
+    globals.sourceOrderArr = ['tencent'];
+    globals.animes = [{ ...variety, links: cachedLinks }];
+    const correction = request('fongmi/manual-correction', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ originalName: '一饭封神2026', searchName: '一饭封神',
+        animeId: variety.animeId, source: variety.source, episodeId: upper.id })
+    });
+    assert.equal((await (await handleFongmiManualCorrection(correction)).json()).remembered, true);
+
+    const source = getSourceByKey('tencent');
+    t.mock.method(source, 'search', async () => [variety]);
+    t.mock.method(source, 'handleAnimes', async (results, keyword, candidates, details) => {
+      assert.equal(keyword, '一饭封神');
+      assert.equal(addAnime({ ...results[0], links: [upper] }, details), true);
+      candidates.push(results[0]);
+    });
+    const req = request(`fongmi/danmaku?${new URLSearchParams({
+      name: '一饭封神2026', episode: '[1.14GB] 2026.08.12-第3期上.mp4'
+    })}`);
+    const items = await (await getFongmiDanmaku(new URL(req.url), req)).json();
+    assert.equal(source.search.mock.callCount(), expected ? 0 : 1);
+    assert.deepEqual(items, [{
+      name: `${variety.animeTitle} - ${(expected ?? upper).title}`,
+      url: `https://test.invalid/fongmi-test-token/api/v2/comment/${expected?.id ?? 12001}?format=xml`
+    }]);
+  });
+}

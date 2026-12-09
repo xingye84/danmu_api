@@ -473,9 +473,16 @@ function buildFongmiAiFocus(episode) {
 
 export function matchCachedFongmiEpisode(episode, candidates) {
   const target = stripEpisodeCollectionMetadata(episode).trim();
-  const { episodeNo, date, partToken } = buildFongmiAiFocus(target);
-  if (!target || date || FONGMI_SPECIAL_EPISODE_VERSION_RE.test(target)) return null;
+  if (!target || FONGMI_SPECIAL_EPISODE_VERSION_RE.test(target)) return null;
 
+  const focus = buildFongmiAiFocus(target);
+  if (focus.date) {
+    const scopedCandidates = [...candidates];
+    if (narrowFocusedCandidates(focus, scopedCandidates, true) || !scopedCandidates.length) return null;
+    return selectDateCandidate(target, focus, scopedCandidates);
+  }
+
+  const { episodeNo, partToken } = focus;
   const matches = candidates.filter(candidate => {
     const title = candidate.episode.episodeTitle;
     if (extractEpisodePartToken(title) !== partToken) return false;
