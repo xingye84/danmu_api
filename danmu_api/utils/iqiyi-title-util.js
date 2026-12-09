@@ -20,11 +20,15 @@ export function mergeIqiyiEpisodeTitle(baseValue, subtitleValue, fallback = '未
   // 副标题可能带分段编号且紧接文案；只移除同一期、同一上/中/下及分段的前缀。
   // 整期副标题没有分段编号时，仍保留主标题的分段编号。
   const baseEpisode = base.match(/^第\s*(\d+)\s*期\s*([上中下]?)(?:\s*[（(]\s*(\d{1,2}|[一二三四五六七八九十]{1,3})\s*[）)])?/);
-  const subtitleEpisode = subtitle.match(/^第\s*(\d+)\s*期\s*([上中下]?)(?:\s*[（(]\s*(\d{1,2}|[一二三四五六七八九十]{1,3})\s*[）)]|(?=\s|$))/);
+  const subtitleEpisode = subtitle.match(/^第\s*(\d+)\s*期\s*([上中下]?)(?:\s*[（(]\s*(\d{1,2}|[一二三四五六七八九十]{1,3})\s*[）)]|(?=[\s:：]|$))(?:\s*([:：]))?/);
   if (baseEpisode && subtitleEpisode && Number(baseEpisode[1]) === Number(subtitleEpisode[1]) &&
       baseEpisode[2] === subtitleEpisode[2] &&
       (!subtitleEpisode[3] || baseEpisode[3] === subtitleEpisode[3])) {
     subtitle = subtitle.slice(subtitleEpisode[0].length).trim();
+    // 带冒号的同一期副标题是完整标题。分段条目可能另有专属文案。
+    if (subtitle && subtitleEpisode[4] && !baseEpisode[3]) {
+      return baseEpisode[0].trim() + subtitleEpisode[4] + subtitle;
+    }
     if (!subtitle || base.includes(subtitle)) return base;
     const baseText = base.slice(baseEpisode[0].length).trim();
     // 主标题文案已完整包含在副标题中时，直接保留更完整的副标题。

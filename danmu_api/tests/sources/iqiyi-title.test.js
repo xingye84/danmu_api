@@ -36,6 +36,25 @@ test('iqiyi preserves the issue number and part label of variety episodes', () =
   }
 });
 
+test('iqiyi uses the full subtitle when the same issue label is followed by a colon', () => {
+  for (const colon of ['：', ':']) {
+    const subtitle = `第2期下${colon}金靖田嘉瑞欲策反纪凌尘？卧底追击战惊现多重反转`;
+    assert.equal(buildTitle({
+      short_display_name: '第2期下 金靖田嘉瑞策反纪凌尘',
+      subtitle
+    }), subtitle);
+  }
+});
+
+test('iqiyi preserves split-specific text and different issue labels with colons', () => {
+  assert.equal(buildTitle({
+    short_display_name: '第2期下(一) 独有文案', subtitle: '第2期下：完整一期的文案'
+  }), '第2期下(一) 独有文案 完整一期的文案');
+  assert.equal(buildTitle({
+    short_display_name: '第2期下 独有文案', subtitle: '第2期上：另一半的文案'
+  }), '第2期下 独有文案 第2期上：另一半的文案');
+});
+
 test('iqiyi split titles remove the repeated whole-episode subtitle prefix', () => {
   const subtitle = '第4期上 言承旭打假沙溢杨迪土味F4 baby回应拍戏假吃';
   const first = buildTitle({ short_display_name: '第4期上(一) 言承旭打假沙溢杨迪土味F4', subtitle });
