@@ -2,7 +2,7 @@ export function upstashQueryKeys(keys, deployPlatform) {
   if (deployPlatform !== 'vercel' || process.env.REQUEST_DETAILS_ENABLED?.trim().toLowerCase() === 'true') {
     return keys;
   }
-  return keys.filter(key => key !== 'pipelineTraces');
+  return keys.filter(key => key !== 'reqRecords' && key !== 'pipelineTraces');
 }
 
 export async function readUpstashQueryValues(keys, deployPlatform, read) {

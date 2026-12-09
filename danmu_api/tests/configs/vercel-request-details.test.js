@@ -5,7 +5,7 @@ import { getTraceRecords } from '../../utils/pipeline-trace.js';
 import { updateRedisCaches } from '../../utils/redis-util.js';
 import { handleRequestWithTrace } from '../../worker.js';
 
-test('Vercel keeps request details in memory and skips their Upstash transfers by default', async t => {
+test('Vercel keeps request records and details in memory and skips their Upstash transfers by default', async t => {
   const original = process.env.REQUEST_DETAILS_ENABLED;
   delete process.env.REQUEST_DETAILS_ENABLED;
   t.after(() => {
@@ -46,26 +46,26 @@ test('Vercel keeps request details in memory and skips their Upstash transfers b
   assert.equal(response.status, 200);
   assert.equal(Globals.queryCacheWritable.upstash, true);
   assert.ok(commands.some(([command, key]) => command === 'GET' && key === 'animes'));
-  assert.ok(commands.some(([command, key]) => command === 'SET' && key === 'reqRecords'));
   assert.ok(commands.some(([command, key]) => command === 'SET' && key === 'todayReqNum'));
-  assert.equal(await updateRedisCaches({ keys: ['pipelineTraces'], force: true }), true);
-  assert.ok(commands.every(([, key]) => key !== 'pipelineTraces'));
+  assert.equal(await updateRedisCaches({ keys: ['reqRecords', 'pipelineTraces'], force: true }), true);
+  assert.ok(commands.every(([, key]) => key !== 'reqRecords' && key !== 'pipelineTraces'));
 
-  const records = JSON.parse(stored.get('reqRecords'));
-  assert.equal(records.length, 2);
-  assert.equal(records[0].requestId, oldId);
-  assert.equal(records[1].statusCode, 200);
-  const newId = records[1].requestId;
+  assert.deepEqual(JSON.parse(stored.get('reqRecords')).map(record => record.requestId), [oldId]);
+  assert.deepEqual(JSON.parse(stored.get('pipelineTraces')).map(trace => trace.id), [oldId]);
+  assert.equal(Globals.reqRecords.length, 1);
+  assert.equal(Globals.reqRecords[0].statusCode, 200);
+  const newId = Globals.reqRecords[0].requestId;
   assert.ok(newId);
   assert.deepEqual(getTraceRecords().map(trace => trace.id), [newId]);
 
   const list = await request('/api/reqrecords');
   assert.equal(list.status, 200);
-  assert.deepEqual((await list.json()).records.map(record => record.requestId), [newId, oldId]);
+  assert.deepEqual((await list.json()).records.map(record => record.requestId), [newId]);
   assert.equal((await request('/api/interface-detail/' + newId)).status, 200);
   assert.equal((await request('/api/interface-detail/' + oldId)).status, 404);
 
   process.env.REQUEST_DETAILS_ENABLED = 'true';
-  assert.equal(await updateRedisCaches({ keys: ['pipelineTraces'] }), true);
+  assert.equal(await updateRedisCaches({ keys: ['reqRecords', 'pipelineTraces'] }), true);
+  assert.ok(JSON.parse(stored.get('reqRecords')).some(record => record.requestId === newId));
   assert.deepEqual(JSON.parse(stored.get('pipelineTraces')).map(trace => trace.id), [newId]);
 });
