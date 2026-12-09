@@ -7,7 +7,7 @@ import { buildEpisodeCatalogs, filterEpisodesByTitle, filterSameEpisodeTitle, ge
 import { selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
 import { rememberFongmiSearchContext } from "./fongmi-prefer.js";
 import { getFongmiCorrectedTitle } from "./fongmi-manual-correction.js";
-import { buildFongmiCompactSeasonKeywords, searchFongmiAnimeBySourcePreference as searchAnime } from "./fongmi-source-preference.js";
+import { buildFongmiCompactSeasonKeywords, getFongmiManualCacheResponse, searchFongmiAnimeBySourcePreference as searchAnime } from "./fongmi-source-preference.js";
 import { prepareIqiyiFongmiEpisodes } from "../../utils/iqiyi-concat-util.js";
 import { createPhaseTimer, markStepActive } from "../../utils/pipeline-trace.js";
 
@@ -452,6 +452,10 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
   let matchedKeyword = primaryName;
   let boundaries;
   let preference = correctedName ? resolveTitlePreference(originalName, correctedName, season) : titlePreference;
+
+  const cachedResponse = getFongmiManualCacheResponse({ name, primaryName, episode, season, preference, clientIp, phase },
+    catalogs => buildFongmiDanmakuItems(catalogs, buildFongmiApiBase(req), episode));
+  if (cachedResponse) return cachedResponse;
 
   for (const keyword of keywords) {
     searchUrl.searchParams.set("keyword", keyword);

@@ -3,7 +3,7 @@ import { getPreferAnimeId, setPreferByAnimeId, writeCacheToFile } from "../../ut
 import { httpPost } from "../../utils/http-util.js";
 import { setRedisKey } from "../../utils/redis-util.js";
 import { setLocalRedisKey } from "../../utils/local-redis-util.js";
-import { convertChineseNumber } from "../../utils/common-util.js";
+import { convertChineseNumber, stripEpisodePlatform } from "../../utils/common-util.js";
 import { canSelectFongmiOrdinalCandidate } from "./fongmi-ordinal-candidate.js";
 
 const FONGMI_AI_STRONG_SCORE = 4000;
@@ -469,6 +469,20 @@ function buildFongmiAiFocus(episode) {
     date: extractFongmiEpisodeDate(episode),
     partToken: extractEpisodePartToken(episode)
   };
+}
+
+export function matchCachedFongmiEpisode(episode, candidates) {
+  const target = stripEpisodeCollectionMetadata(episode).trim();
+  const { episodeNo, date, partToken } = buildFongmiAiFocus(target);
+  if (!target || date || FONGMI_SPECIAL_EPISODE_VERSION_RE.test(target)) return null;
+
+  const matches = candidates.filter(candidate => {
+    const title = candidate.episode.episodeTitle;
+    if (extractEpisodePartToken(title) !== partToken) return false;
+    if (target === stripEpisodePlatform(title)) return true;
+    return episodeNo !== null && !FONGMI_SPECIAL_EPISODE_VERSION_RE.test(title) && extractFocusedEpisodeNo(title) === episodeNo;
+  });
+  return matches.length === 1 && canSelectFongmiOrdinalCandidate(target, matches[0]) ? matches[0] : null;
 }
 
 // 作品、显式集号和上下集已由公共流程限定，这里只过滤日期冲突并判断日期是否足以直选。

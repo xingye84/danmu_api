@@ -1,9 +1,11 @@
 import { globals } from "../../configs/globals.js";
-import { getPreferAnimeId } from "../../utils/cache-util.js";
+import { findUrlById, getPreferAnimeId } from "../../utils/cache-util.js";
 import { jsonResponse } from "../../utils/http-util.js";
 import { log } from "../../utils/log-util.js";
-import { searchAnime } from "../dandan-api.js";
+import { buildBangumiData, resolveCandidateSeason, searchAnime } from "../dandan-api.js";
+import { matchCachedFongmiEpisode } from "./fongmi-ai-match.js";
 import { normalizeFongmiDetailStoreEpisodeTitles } from "./fongmi-display-title.js";
+import { rememberFongmiSearchContext } from "./fongmi-prefer.js";
 
 function toSearchAnimes(searchData) {
   return Array.isArray(searchData?.animes) ? searchData.animes : [];
@@ -43,6 +45,51 @@ async function searchWithDefaultSourceOrder(searchUrl, preferAnimeId, preferSour
   const response = await searchAnime(searchUrl, preferAnimeId, preferSource, detailStore, targetPlatform, undefined, preference);
   normalizeFongmiDetailStoreEpisodeTitles(detailStore);
   return response;
+}
+
+function findFongmiManualCachedCandidate({ name, episode, season, preference }, buildItems) {
+  if (!episode || globals.lastSelectMap.get(name)?.explicitBySeason?.default !== true) return null;
+  const [animeId, source] = getPreferAnimeId(name);
+  if (!animeId || !source) return null;
+
+  const matches = globals.animes.filter(item => item?.source === source &&
+    (String(item.animeId) === String(animeId) || String(item.bangumiId) === String(animeId)));
+  if (matches.length !== 1) return null;
+  const [anime] = matches;
+  if (!Array.isArray(anime.links) || !anime.links.length || anime.isHiddenChild) return null;
+  if (anime.links.some(link => !link)) return null;
+  if (globals.enableAnimeEpisodeFilter && globals.animeTitleFilter?.test(anime.animeTitle)) return null;
+
+  const animeSeason = resolveCandidateSeason(anime);
+  if (season !== null && season !== animeSeason) return null;
+  // 按剧优选的后续季度可能需要其他候选和季边界来换算集号。
+  if (preference && (!preference.matches(anime) || animeSeason > 1)) return null;
+
+  const details = new Map([[anime.animeId, anime]]);
+  normalizeFongmiDetailStoreEpisodeTitles(details);
+  const data = buildBangumiData(details.get(anime.animeId), animeId, preference?.platform);
+  const candidate = matchCachedFongmiEpisode(episode, buildItems([{ anime, data }]));
+  if (!candidate) return null;
+
+  const { episodeId, url } = candidate.episode;
+  if (!Number.isSafeInteger(episodeId) || !url || findUrlById(episodeId) !== url) return null;
+  return candidate;
+}
+
+export function getFongmiManualCacheResponse(context, buildItems) {
+  const candidate = findFongmiManualCachedCandidate(context, buildItems);
+  if (!candidate) return null;
+
+  const { episode, primaryName, clientIp, phase } = context;
+  rememberFongmiSearchContext(clientIp, primaryName, candidate);
+  log("info", `[Fongmi][Prefer] manual selection cache hit: animeId=${candidate.anime.animeId}, episodeId=${candidate.episode.episodeId}`);
+  phase('弹幕·候选检索', {
+    status: 'hit', reason: '手动选择命中剧集缓存', inputs: { episode }, outputs: { animeCount: 1 }
+  });
+  return jsonResponse([{
+    name: `${candidate.anime.animeTitle} - ${candidate.episode.episodeTitle}`,
+    url: candidate.commentUrl
+  }], 200);
 }
 
 export async function searchFongmiAnimeBySourcePreference(searchUrl, preferAnimeId = null, preferSource = null, detailStore = null, targetPlatform = null, preferTitle = null, preference = undefined) {
