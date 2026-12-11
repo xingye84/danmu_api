@@ -5,6 +5,8 @@ import { log } from "../../utils/log-util.js";
 import { buildBangumiData, resolveCandidateSeason, searchAnime } from "../dandan-api.js";
 import { matchCachedFongmiEpisode } from "./fongmi-ai-match.js";
 import { normalizeFongmiDetailStoreEpisodeTitles } from "./fongmi-display-title.js";
+import { getFongmiCorrectedTitle } from "./fongmi-manual-correction.js";
+import { resolveFongmiTitleSeason } from "./fongmi-ordinal-candidate.js";
 import { rememberFongmiSearchContext } from "./fongmi-prefer.js";
 
 function toSearchAnimes(searchData) {
@@ -92,7 +94,7 @@ export function getFongmiManualCacheResponse(context, buildItems) {
   }], 200);
 }
 
-export async function searchFongmiAnimeBySourcePreference(searchUrl, preferAnimeId = null, preferSource = null, detailStore = null, targetPlatform = null, preferTitle = null, preference = undefined) {
+export async function searchFongmiAnimeBySourcePreference(searchUrl, preferAnimeId = null, preferSource = null, detailStore = null, targetPlatform = null, preferTitle = null, preference = undefined, matchesSeason) {
   const keyword = searchUrl.searchParams.get("keyword");
   const [, savedSource] = getPreferAnimeId(preferTitle || keyword);
   const canUsePreferredSource = savedSource && globals.sourceOrderArr.includes(savedSource);
@@ -113,7 +115,7 @@ export async function searchFongmiAnimeBySourcePreference(searchUrl, preferAnime
   );
   const preferredData = await preferredRes.json();
   const preferredAnimes = toSearchAnimes(preferredData);
-  if (preferredAnimes.some(anime => !preference || preference.matches(anime))) {
+  if (preferredAnimes.some(anime => (!preference || preference.matches(anime)) && (!matchesSeason || matchesSeason(anime)))) {
     log("info", `[Fongmi][Prefer] search preferred source hit: keyword=${keyword}, source=${savedSource}, count=${preferredAnimes.length}`);
     return jsonResponse(preferredData, preferredRes.status);
   }
@@ -130,4 +132,22 @@ export async function searchFongmiAnimeBySourcePreference(searchUrl, preferAnime
     `fongmi-source-fallback:${savedSource}:${remainingSources.join(",")}`,
     preference
   );
+}
+
+export function prepareFongmiSeasonSearch(originalName, mappedTitle, episode) {
+  const name = mappedTitle || originalName;
+  const primaryTitle = getFongmiCorrectedTitle(name) || name;
+  const target = resolveFongmiTitleSeason(primaryTitle, episode) ?? resolveFongmiTitleSeason(originalName, episode);
+  if (!target) return { episode, searchAnime: searchFongmiAnimeBySourcePreference };
+
+  return {
+    episode: target.episode,
+    season: target.season,
+    async searchAnime(searchUrl, animeId, source, detailStore, platform, title, preference) {
+      const response = await searchFongmiAnimeBySourcePreference(searchUrl, animeId, source, detailStore, platform, title, preference, target.matches);
+      if (!response.ok) return response;
+      const data = await response.json();
+      return jsonResponse({ ...data, animes: toSearchAnimes(data).filter(target.matches) }, response.status);
+    }
+  };
 }

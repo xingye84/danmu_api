@@ -7,7 +7,7 @@ import { buildEpisodeCatalogs, filterEpisodesByTitle, filterSameEpisodeTitle, ge
 import { selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
 import { rememberFongmiSearchContext } from "./fongmi-prefer.js";
 import { getFongmiCorrectedTitle } from "./fongmi-manual-correction.js";
-import { buildFongmiCompactSeasonKeywords, getFongmiManualCacheResponse, searchFongmiAnimeBySourcePreference as searchAnime } from "./fongmi-source-preference.js";
+import { buildFongmiCompactSeasonKeywords, getFongmiManualCacheResponse, prepareFongmiSeasonSearch } from "./fongmi-source-preference.js";
 import { prepareIqiyiFongmiEpisodes } from "../../utils/iqiyi-concat-util.js";
 import { createPhaseTimer, markStepActive } from "../../utils/pipeline-trace.js";
 
@@ -436,7 +436,9 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
   }
   const originalName = name;
   const mappedTitle = globals.resolveTitleMapping(name);
-  const season = extractFongmiSeasonNumber(episode);
+  const { searchAnime, episode: matchEpisode, season: titleSeason } = prepareFongmiSeasonSearch(originalName, mappedTitle, episode);
+  episode = matchEpisode;
+  const season = titleSeason ?? extractFongmiSeasonNumber(episode);
   const titlePreference = resolveTitlePreference(originalName, mappedTitle, season);
   if (mappedTitle) {
     log("info", `[system] [fongmi] Title mapped from original: ${name} to: ${mappedTitle}`);
