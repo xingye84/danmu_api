@@ -381,7 +381,7 @@ test('POST /api/v2/match 自动匹配接口（离线）', async t => {
       const mango = createFavoriteAnime(title, 2, 935101);
       mango.source = 'imgo';
       mango.links = mango.links.map(link => ({ ...link, title: link.title.replace('【qq】', '【imgo】') }));
-      resetFavoriteState({ TITLE_PLATFORM_MAP: `${title}->imgo`, LOG_LEVEL: 'error' });
+      resetFavoriteState({ SOURCE_ORDER: 'tencent,imgo', TITLE_PLATFORM_MAP: `${title}->imgo`, LOG_LEVEL: 'error' });
       const records = [original, mango];
       setSearchCache(title, records.map(favoriteSearchResult), new Map(records.map(record => [String(record.animeId), record])));
       const first = async name => {

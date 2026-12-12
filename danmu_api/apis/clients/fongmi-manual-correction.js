@@ -4,6 +4,7 @@ import { log } from "../../utils/log-util.js";
 import { writeCacheToFile } from "../../utils/cache-util.js";
 import { setRedisKey } from "../../utils/redis-util.js";
 import { setLocalRedisKey } from "../../utils/local-redis-util.js";
+import { rememberFongmiManualAliases } from "./fongmi-prefer.js";
 
 function persistLastSelectMap() {
   if (globals.localCacheValid) {
@@ -72,10 +73,12 @@ function rememberManualCorrection(originalName, searchName, animeId, source) {
 
   const originalEntry = buildManualCorrectionEntry(getEntry(originalKey), selectedAnimeId, selectedSource, searchKey);
   const updatedKey = putEntry(originalKey, originalEntry);
+  rememberFongmiManualAliases(originalKey, selectedAnimeId, selectedSource);
 
   if (searchKey !== originalKey) {
     const searchEntry = buildManualCorrectionEntry(getEntry(searchKey), selectedAnimeId, selectedSource, "");
     putEntry(searchKey, searchEntry);
+    rememberFongmiManualAliases(searchKey, selectedAnimeId, selectedSource);
   }
 
   persistLastSelectMap();

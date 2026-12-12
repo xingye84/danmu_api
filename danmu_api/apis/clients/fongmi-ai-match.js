@@ -4,7 +4,8 @@ import { httpPost } from "../../utils/http-util.js";
 import { setRedisKey } from "../../utils/redis-util.js";
 import { setLocalRedisKey } from "../../utils/local-redis-util.js";
 import { convertChineseNumber, stripEpisodePlatform } from "../../utils/common-util.js";
-import { canSelectFongmiOrdinalCandidate } from "./fongmi-ordinal-candidate.js";
+import { canSelectFongmiOrdinalCandidate, extractFongmiOrdinalSeason } from "./fongmi-ordinal-candidate.js";
+import { isFongmiTvSeries } from "./fongmi-prefer.js";
 
 const FONGMI_AI_STRONG_SCORE = 4000;
 const FONGMI_AI_SAFE_SCORE_GAP = 5000;
@@ -12,6 +13,9 @@ const FONGMI_AI_COMPACT_LIMIT = 200;
 const FONGMI_AI_REGULAR_GROUP_MIN_SIZE = 3;
 const FONGMI_AI_REGULAR_GROUP_COVERAGE = 0.8;
 const FONGMI_SPECIAL_EPISODE_VERSION_RE = /纯享|加更|花絮|先导|预告|番外|特别|彩蛋|会员|未播|直播|片段|舞台|合集|抢先|幕后/;
+const FONGMI_EPISODE_VERSION = `(?:${FONGMI_SPECIAL_EPISODE_VERSION_RE.source})(?:版|篇|集|专享)?`;
+const FONGMI_EPISODE_VERSION_LABEL_RE = new RegExp(`^${FONGMI_EPISODE_VERSION}(?:$|[：:])`);
+const FONGMI_EPISODE_VERSION_PREFIX_RE = new RegExp(`^${FONGMI_EPISODE_VERSION}(?=$|[：:\\s]|第\\s*[零一二三四五六七八九十\\d])`);
 const FONGMI_AI_REGULAR_GROUP_UNSAFE_RE = new RegExp(`(?:第\\s*\\d+\\s*期|[上下中](?:\\s|$)|${FONGMI_SPECIAL_EPISODE_VERSION_RE.source})`);
 const FONGMI_FILE_METADATA_RE = /\b(?:2160p|1080p|720p|4k|web-?dl|web-?rip|blu-?ray|hdr|dv|x265|x264|h\.?265|h\.?264|60fps|aac|flac|dts)\b/gi;
 const FONGMI_EPISODE_LABEL_PAIRS = new Map([["[", "]"], ["【", "】"], ["(", ")"], ["（", "）"]]);
@@ -471,9 +475,53 @@ function buildFongmiAiFocus(episode) {
   };
 }
 
+function hasFongmiEpisodeVersion(value) {
+  let hasVersionLabel = false;
+  const text = replaceEpisodeLabels(stripEpisodeFileMetadata(value), label => {
+    if (FONGMI_EPISODE_VERSION_LABEL_RE.test(label.slice(1, -1).trim())) hasVersionLabel = true;
+    return " ";
+  }).trim();
+  if (hasVersionLabel || FONGMI_EPISODE_VERSION_PREFIX_RE.test(text)) return true;
+
+  const ordinal = extractExplicitEpisode(text);
+  return ordinal?.index === 0 && FONGMI_EPISODE_VERSION_PREFIX_RE.test(text.slice(ordinal.text.length).replace(/^[\s:：|｜-]+/, ""));
+}
+
+function normalizeFongmiVersionTitle(title) {
+  const text = replaceEpisodeLabels(title, label => {
+    const content = label.slice(1, -1).trim();
+    return FONGMI_EPISODE_VERSION_LABEL_RE.test(content) ? content : label;
+  }).trim();
+  const ordinal = extractExplicitEpisode(text);
+  if (ordinal?.index !== 0) return text;
+
+  const suffix = text.slice(ordinal.text.length).trim();
+  return `第${ordinal.value}集 ${suffix}`;
+}
+
+export function filterFongmiExactEpisodeVersion(episode, episodes) {
+  const target = stripEpisodeFileMetadata(stripEpisodeCollectionMetadata(episode)).trim();
+  if (!hasFongmiEpisodeVersion(target)) return [];
+  const title = normalizeFongmiVersionTitle(target);
+  const season = extractFongmiOrdinalSeason(target);
+  return episodes.filter(item => {
+    const candidateTitle = stripEpisodePlatform(item.episodeTitle);
+    const candidateSeason = extractFongmiOrdinalSeason(candidateTitle);
+    return (season === null || candidateSeason === null || candidateSeason === season) &&
+      normalizeFongmiVersionTitle(candidateTitle) === title;
+  });
+}
+
+function matchFongmiExactEpisodeVersion(episode, candidates) {
+  const versions = new Set(filterFongmiExactEpisodeVersion(episode, candidates.map(candidate => candidate.episode)));
+  const matches = candidates.filter(candidate => versions.has(candidate.episode) && canSelectFongmiOrdinalCandidate(episode, candidate));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function matchCachedFongmiEpisode(episode, candidates) {
   const target = stripEpisodeCollectionMetadata(episode).trim();
-  if (!target || FONGMI_SPECIAL_EPISODE_VERSION_RE.test(target)) return null;
+  if (!target) return null;
+  if (hasFongmiEpisodeVersion(target)) return matchFongmiExactEpisodeVersion(target, candidates);
 
   const focus = buildFongmiAiFocus(target);
   if (focus.date) {
@@ -485,11 +533,23 @@ export function matchCachedFongmiEpisode(episode, candidates) {
   const { episodeNo, partToken } = focus;
   const matches = candidates.filter(candidate => {
     const title = candidate.episode.episodeTitle;
-    if (extractEpisodePartToken(title) !== partToken) return false;
+    if (extractEpisodePartToken(title) !== partToken || hasFongmiEpisodeVersion(title)) return false;
+    if (episodeNo !== null && candidate.seasonNumber != null) {
+      return String(candidate.seasonNumber) === episodeNo;
+    }
     if (target === stripEpisodePlatform(title)) return true;
-    return episodeNo !== null && !FONGMI_SPECIAL_EPISODE_VERSION_RE.test(title) && extractFocusedEpisodeNo(title) === episodeNo;
+    return episodeNo !== null && extractFocusedEpisodeNo(title) === episodeNo;
   });
   return matches.length === 1 && canSelectFongmiOrdinalCandidate(target, matches[0]) ? matches[0] : null;
+}
+
+export function matchCachedFongmiManualEpisode(episode, candidates, key) {
+  const target = stripEpisodeCollectionMetadata(episode);
+  const focus = buildFongmiAiFocus(target);
+  const scoped = [...candidates];
+  if (narrowFocusedCandidates(focus, scoped, true) || !scoped.length) return null;
+  return focus.date ? selectDateCandidate(target, focus, scoped)
+    : findPreferredCandidate(target, focus, scoped, { candidates: scoped, explicit: true, key });
 }
 
 // 作品、显式集号和上下集已由公共流程限定，这里只过滤日期冲突并判断日期是否足以直选。
@@ -816,7 +876,7 @@ async function askFongmiAi(globals, payload, stage = "selectCandidate") {
   return parseFongmiAiJson(aiResponse);
 }
 
-export async function selectFongmiCandidateByAi(globals, name, episode, candidates, matchedKeyword = name) {
+export async function selectFongmiCandidateByAi(globals, name, episode, candidates, matchedKeyword = name, rememberTv = true) {
   if (!candidates.length) return null;
 
   const matchingEpisode = stripEpisodeCollectionMetadata(episode);
@@ -829,9 +889,9 @@ export async function selectFongmiCandidateByAi(globals, name, episode, candidat
   if (narrowFocusedCandidates(focus, candidates, manualWork)) return null;
   if (!candidates.length) return null;
 
-  const preferredCandidate = focus.date
+  const preferredCandidate = matchFongmiExactEpisodeVersion(matchingEpisode, candidates) ?? (focus.date
     ? selectDateCandidate(matchingEpisode, focus, candidates)
-    : findPreferredCandidate(matchingEpisode, focus, candidates, findPreferredWork(globals, name, matchedKeyword, candidates));
+    : findPreferredCandidate(matchingEpisode, focus, candidates, findPreferredWork(globals, name, matchedKeyword, candidates)));
   if (!candidates.length) return null;
   if (preferredCandidate) {
     keepOnlyCandidate(candidates, preferredCandidate);
@@ -918,7 +978,9 @@ export async function selectFongmiCandidateByAi(globals, name, episode, candidat
       return null;
     }
 
-    await rememberFongmiAiCandidate(globals, name, matchedKeyword, selectedCandidate);
+    if (rememberTv || !isFongmiTvSeries(selectedCandidate.anime)) {
+      await rememberFongmiAiCandidate(globals, name, matchedKeyword, selectedCandidate);
+    }
     keepOnlyCandidate(candidates, selectedCandidate);
     return selectedCandidate;
   } catch (error) {

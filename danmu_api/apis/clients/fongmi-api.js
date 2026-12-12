@@ -4,10 +4,8 @@ import { log } from "../../utils/log-util.js";
 import { simplized } from "../../utils/zh-util.js";
 import { convertChineseNumber, extractEpisodeTitle, extractEpisodeNumberFromTitle, extractSeasonNumberFromAnimeTitle, getExplicitSeasonNumber, stripEpisodePlatform, stripNonTitleChars } from "../../utils/common-util.js";
 import { buildEpisodeCatalogs, filterEpisodesByTitle, filterSameEpisodeTitle, getBangumiDataForMatch, resolveCandidateSeason, resolveTitlePreference, scoreAnimePlatform } from "../dandan-api.js";
-import { selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
-import { rememberFongmiSearchContext } from "./fongmi-prefer.js";
-import { getFongmiCorrectedTitle } from "./fongmi-manual-correction.js";
-import { buildFongmiCompactSeasonKeywords, getFongmiManualCacheResponse, prepareFongmiSeasonSearch } from "./fongmi-source-preference.js";
+import { buildFongmiCompactSeasonKeywords, prepareFongmiSeasonSearch } from "./fongmi-source-preference.js";
+import { filterFongmiExactEpisodeVersion } from "./fongmi-ai-match.js";
 import { prepareIqiyiFongmiEpisodes } from "../../utils/iqiyi-concat-util.js";
 import { createPhaseTimer, markStepActive } from "../../utils/pipeline-trace.js";
 
@@ -393,7 +391,8 @@ function buildFongmiDanmakuItems(catalogs, apiBase, rawEpisode) {
       episodes = filterEpisodesByTitle(episodes);
     }
     if (anime.source === "iqiyi") episodes = prepareIqiyiFongmiEpisodes(episodes, rawEpisode);
-    episodes = filterSameEpisodeTitle(episodes, { seasonNumbers });
+    const exactVersions = filterFongmiExactEpisodeVersion(rawEpisode, episodes);
+    episodes = filterSameEpisodeTitle(exactVersions.length ? exactVersions : episodes, { seasonNumbers });
 
     episodes.forEach((episode, index) => {
       const commentUrl = episode.iqiyiConcatUrl
@@ -436,7 +435,12 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
   }
   const originalName = name;
   const mappedTitle = globals.resolveTitleMapping(name);
-  const { searchAnime, episode: matchEpisode, season: titleSeason } = prepareFongmiSeasonSearch(originalName, mappedTitle, episode);
+  const { searchAnime, episode: matchEpisode, season: titleSeason, correctedTitle, getCachedResponse, selectCandidate } =
+    prepareFongmiSeasonSearch(originalName, mappedTitle, episode, {
+      buildItems: (catalogs, rawEpisode) => buildFongmiDanmakuItems(catalogs, buildFongmiApiBase(req), rawEpisode),
+      resolveEpisodeTarget: resolveFongmiEpisodeTarget,
+      clientIp
+    });
   episode = matchEpisode;
   const season = titleSeason ?? extractFongmiSeasonNumber(episode);
   const titlePreference = resolveTitlePreference(originalName, mappedTitle, season);
@@ -446,7 +450,6 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
   }
   const searchUrl = new URL(url.toString());
   const detailStore = new Map();
-  const correctedTitle = getFongmiCorrectedTitle(name);
   const correctedName = correctedTitle && correctedTitle !== name ? correctedTitle : "";
   const primaryName = correctedName || name;
   const keywords = buildFongmiSearchKeywords(primaryName);
@@ -455,13 +458,12 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
   let boundaries;
   let preference = correctedName ? resolveTitlePreference(originalName, correctedName, season) : titlePreference;
 
-  const cachedResponse = getFongmiManualCacheResponse({ name, primaryName, episode, season, preference, clientIp, phase },
-    catalogs => buildFongmiDanmakuItems(catalogs, buildFongmiApiBase(req), episode));
+  const cachedResponse = getCachedResponse(primaryName, season, preference, phase);
   if (cachedResponse) return cachedResponse;
 
   for (const keyword of keywords) {
     searchUrl.searchParams.set("keyword", keyword);
-    const searchRes = await searchAnime(searchUrl, null, null, detailStore, null, name, preference);
+    const searchRes = await searchAnime(searchUrl, detailStore, preference);
     const searchData = await searchRes.json();
     animes = Array.isArray(searchData?.animes) ? searchData.animes : [];
     if (preference) animes = animes.filter(preference.matches);
@@ -484,7 +486,7 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
     log("info", `[Fongmi][Prefer] fallback original title: original=${name}, corrected=${correctedName}, episode=${episode}`);
     for (const keyword of buildFongmiSearchKeywords(name)) {
       searchUrl.searchParams.set("keyword", keyword);
-      const searchRes = await searchAnime(searchUrl, null, null, detailStore, null, name, preference);
+      const searchRes = await searchAnime(searchUrl, detailStore, preference);
       const searchData = await searchRes.json();
       animes = Array.isArray(searchData?.animes) ? searchData.animes : [];
       if (preference) animes = animes.filter(preference.matches);
@@ -522,14 +524,11 @@ export async function getFongmiDanmaku(url, req, clientIp = null) {
       platformScore: preferredPlatform ? scoreAnimePlatform(item.anime, preferredPlatform, extractEpisodeTitle(item.episode.episodeTitle)) : 0
     }))
     .sort((left, right) => right.score - left.score || right.platformScore - left.platformScore || (preferredPlatform ? left.index - right.index : 0));
-  const selectedCandidate = await selectFongmiCandidateByAi(globals, name, episode, candidates, matchedKeyword);
+  const selectedCandidate = await selectCandidate(candidates, matchedKeyword, target, preferredPlatform);
   if (selectedCandidate) {
     candidates = [selectedCandidate, ...candidates.filter(candidate => candidate !== selectedCandidate)];
     log("info", `[Fongmi] selected: ${selectedCandidate.anime.animeTitle} - ${selectedCandidate.episode.episodeTitle}`);
   }
-
-  // 记录最终自动返回的分集，避免加载它时被误判成手动改选。
-  rememberFongmiSearchContext(clientIp, matchedKeyword, candidates[0]);
 
   const seen = new Set();
   const items = [];
