@@ -10,6 +10,7 @@ import { getCommentCache, setSearchCache } from '../../utils/cache-util.js';
 import { getSourceByKey } from '../../sources/registry.js';
 import { handleFongmiManualCorrection } from '../../apis/clients/fongmi-manual-correction.js';
 import { parseOffsetRules } from '../../utils/offset-util.js';
+import { decodeDanmuWatermark } from '../../utils/watermark-util.js';
 import IqiyiSource from '../../sources/iqiyi.js';
 import { handleRequest } from '../../worker.js';
 
@@ -122,6 +123,26 @@ test('iqiyi concat shifts by true duration, returns total duration, and caches c
   assert.match(xml, /102\.50?,/);
   assert.match(xml, /second/);
   assert.equal(calls.length, 4, 'XML cache hit must not refetch');
+});
+
+test('iqiyi concat binds the XML watermark to the returned comment address', async t => {
+  const secret = 'test-iqiyi-concat-watermark-secret';
+  Globals.init({
+    LOG_LEVEL: 'error',
+    DANMU_WATERMARK_TEXT: '拼接弹幕',
+    DANMU_WATERMARK_SECRET: secret,
+  });
+  const source = getSourceByKey('iqiyi');
+  t.mock.method(source, 'getEpisodeDanmuSegments', async url => ({ duration: 60, segmentList: [{ url }] }));
+  t.mock.method(source, 'getEpisodeSegmentDanmu', async () => [{ showTime: '10', color: 'ffffff', content: '原始弹幕' }]);
+
+  const response = await getCommentByUrl(ADDRESS, 'xml', false);
+  assert.equal(response.status, 200);
+  const xml = await response.text();
+  assert.match(xml, /原始弹幕/);
+  const watermark = decodeDanmuWatermark(xml, secret, { resourceKey: ADDRESS });
+  assert.equal(watermark.valid, true);
+  assert.equal(watermark.resourceMatched, true);
 });
 
 test('iqiyi concat returns available content without guessing unknown duration', async () => {

@@ -85,7 +85,7 @@ export async function getIqiyiConcatComment(address, source, format, segmentFlag
     const response = formatDanmuResponse({
       errorCode: 0, success: true, errorMessage: '', count: output.length, comments: output,
       ...(withDuration && duration > 0 && { videoDuration: duration })
-    }, format);
+    }, format, { resourceKey: address });
     if (partial) {
       response.headers.set('Cache-Control', 'no-store');
       response.headers.set('X-Danmu-Partial', '1');
