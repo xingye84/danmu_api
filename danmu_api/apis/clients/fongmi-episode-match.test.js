@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Globals } from "../../configs/globals.js";
+import { mockPublicDns } from "../../tests/helpers/context.js";
 import { selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
 import { getFongmiDanmaku } from "./fongmi-api.js";
 import { handleFongmiManualCorrection } from "./fongmi-manual-correction.js";
 import { rememberFongmiCommentPreference } from "./fongmi-prefer.js";
 import { getLastSearch, setSearchCache } from "../../utils/cache-util.js";
+
+test.beforeEach(mockPublicDns);
 
 const RAW_EPISODE = "谁养谁亲密关系的背后.mp4【圆桌派 第3季.全24集】";
 

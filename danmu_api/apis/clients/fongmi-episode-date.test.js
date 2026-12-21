@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Globals } from "../../configs/globals.js";
+import { mockPublicDns } from "../../tests/helpers/context.js";
 import { setSearchCache } from "../../utils/cache-util.js";
 import { extractFongmiEpisodeDate, selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
 import { getFongmiDanmaku, scoreFongmiEpisodeMatch } from "./fongmi-api.js";
+
+test.beforeEach(mockPublicDns);
 
 const NAME = "王牌对王牌第四季";
 const RAW = "[1.30GB] 03.15期.mp4";

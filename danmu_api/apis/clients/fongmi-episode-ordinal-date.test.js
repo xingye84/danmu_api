@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Globals } from "../../configs/globals.js";
+import { mockPublicDns } from "../../tests/helpers/context.js";
 import { setSearchCache } from "../../utils/cache-util.js";
 import { decodeIqiyiConcat, prepareIqiyiFongmiEpisodes } from "../../utils/iqiyi-concat-util.js";
 import { selectFongmiCandidateByAi } from "./fongmi-ai-match.js";
 import { getFongmiDanmaku, scoreFongmiEpisodeMatch } from "./fongmi-api.js";
+
+test.beforeEach(mockPublicDns);
 
 const NAME = "奔跑吧兄弟 第四季";
 const KEYWORD = "奔跑吧兄弟第四季";

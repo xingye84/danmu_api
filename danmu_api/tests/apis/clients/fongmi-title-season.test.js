@@ -5,6 +5,7 @@ import { resolveFongmiTitleSeason } from '../../../apis/clients/fongmi-ordinal-c
 import { Globals, globals } from '../../../configs/globals.js';
 import { getSourceByKey } from '../../../sources/registry.js';
 import { setSearchCache } from '../../../utils/cache-util.js';
+import { mockPublicDns } from '../../helpers/context.js';
 
 const filename = '[1.61GB] 奔跑吧兄弟 - S05E05 - WEB1080P.20170512.保卫黄河.mp4';
 const correctedTitle = '奔跑吧第一季';
@@ -142,6 +143,7 @@ test('FongMi uses the corrected title season on the manual cache path', async t 
 
 test('FongMi sends the corrected title and normalized file to AI when multiple sources match', async t => {
   resetState();
+  mockPublicDns(t);
   globals.aiValid = true;
   globals.aiApiKey = 'test-key';
   globals.aiBaseUrl = 'https://ai.invalid';
