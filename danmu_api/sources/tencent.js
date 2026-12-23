@@ -8,6 +8,8 @@ import { addAnime, removeEarliestAnime } from "../utils/cache-util.js";
 import { printFirst200Chars, titleMatches, getExplicitSeasonNumber, extractSeasonNumberFromAnimeTitle, normalizeTitleForMatch, withDubVersionLabel, stripDubVersionLabel, formatDubVersionTitle } from "../utils/common-util.js";
 import { SegmentListResponse } from '../models/dandan-model.js';
 
+const DAN_ANY_BATCH_SIZE = 5000;
+
 // =====================
 // 获取腾讯视频弹幕
 // =====================
@@ -973,11 +975,15 @@ export default class TencentSource extends BaseSource {
   }
 
   buildDanAnyPayload(comments) {
-    return {
-      adapterId: 'dan_any.adapter.tencent-json',
-      payload: { barrage_list: comments },
-      options: { platformTag: 'qq', extractLikes: true, preserveGradient: true },
-    };
+    const specs = [];
+    for (let start = 0; start < comments.length; start += DAN_ANY_BATCH_SIZE) {
+      specs.push({
+        adapterId: 'dan_any.adapter.tencent-json',
+        payload: { barrage_list: comments.slice(start, start + DAN_ANY_BATCH_SIZE) },
+        options: { platformTag: 'qq', extractLikes: true, preserveGradient: true },
+      });
+    }
+    return specs;
   }
 
   formatComments(comments) {
