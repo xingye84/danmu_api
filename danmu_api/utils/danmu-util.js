@@ -12,6 +12,7 @@ import {
 } from './dan-any.js';
 import { processCommentsLite } from './dan-any-process.js';
 import { readSourceTag } from './dan-any-lite-mapping.js';
+import { convertDanmuToXml as convertDanmuToXmlFast } from './xml-danmu-util.js';
 import { applyDanmuWatermarks, resolveWatermarkConfig } from './watermark-util.js';
 import {
   buildFormatCacheKey,
@@ -261,15 +262,17 @@ function buildConvertedResponse(converted, fallbackData) {
 
 
 async function convertFormatPayload(danmuData, format, envs, mode) {
+  // FongMi 使用八字段 XML，Lite 直接组包，避免大批量弹幕再做一次格式映射。
+  if (mode === 'lite' && format === 'xml' && Array.isArray(danmuData?.comments)) {
+    return { type: 'xml', data: convertDanmuToXmlFast(danmuData) };
+  }
   try {
     const converted = await convertDanAny(danmuData, format, envs, { mode });
     if (converted) return converted;
   } catch (error) {
     if (mode === 'lite' || !/available heap budget/.test(error?.message || '')) throw error;
-    return convertDanAny(danmuData, format, envs, { mode: 'lite' });
   }
-  // Lite JS 作为统一兜底：全环境可跑，替代手写 XML 转换
-  return mode === 'lite' ? null : convertDanAny(danmuData, format, envs, { mode: 'lite' });
+  return mode === 'lite' ? null : convertFormatPayload(danmuData, format, envs, 'lite');
 }
 
 
