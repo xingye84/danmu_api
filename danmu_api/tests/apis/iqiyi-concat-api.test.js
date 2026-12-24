@@ -120,7 +120,7 @@ test('iqiyi concat shifts by true duration, returns total duration, and caches c
   assert.deepEqual(data.comments.map(c => c.m), ['first', 'second']);
   assert.equal(calls.length, 4);
   const xml = await (await getIqiyiConcatComment(ADDRESS, source, 'xml', false, false)).text();
-  assert.match(xml, /102\.50?,/);
+  assert.match(xml, /<d p="102\.50*,/);
   assert.match(xml, /second/);
   assert.equal(calls.length, 4, 'XML cache hit must not refetch');
 });
@@ -188,7 +188,7 @@ test('reported manual preference produces a single XML URL and public comment di
   t.mock.method(source, 'getEpisodeSegmentDanmu', async ({ url: target }) => [{ showTime: '2', color: 'ffffff', content: target === FIRST ? 'first' : 'second' }]);
   const response = await getCommentByUrl(commentUrl.searchParams.get('url'), 'xml', false);
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /102\.00?,/);
+  assert.match(await response.text(), /<d p="102\.0+,/);
 });
 
 test('non-iqiyi FongMi candidates retain their original titles and comment route', async t => {

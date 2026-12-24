@@ -82,7 +82,7 @@ export async function getIqiyiConcatComment(address, source, format, segmentFlag
     // 缓存保持原始拼接时间轴，规则在每次返回时应用，避免更改设置后仍命中旧偏移。
     const output = rule?.offset && (!rule.usePercent || duration > 0)
       ? applyOffset(comments, rule.offset, { usePercent: rule.usePercent, videoDuration: duration }) : comments;
-    const response = formatDanmuResponse({
+    const response = await formatDanmuResponse({
       errorCode: 0, success: true, errorMessage: '', count: output.length, comments: output,
       ...(withDuration && duration > 0 && { videoDuration: duration })
     }, format, { resourceKey: address });

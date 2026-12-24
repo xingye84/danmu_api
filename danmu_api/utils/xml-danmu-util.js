@@ -18,7 +18,7 @@ export function convertDanmuToXml(danmuData) {
 
 function buildBilibiliDanmuP(comment, danmuId) {
   const pValues = comment.p.split(',');
-  const time = (parseFloat(pValues[0]) || 0).toFixed(1);
+  const time = (parseFloat(pValues[0]) || 0).toFixed(5);
   const mode = pValues[1] || '1';
   const color = pValues[2] || '16777215';
   return `${time},${mode},25,${color},1751533608,0,0,${danmuId}`;
