@@ -8,6 +8,8 @@ import { generateValidStartDate } from "../utils/time-util.js";
 import { addAnime, removeEarliestAnime } from "../utils/cache-util.js";
 import { globals } from '../configs/globals.js';
 import { SegmentListResponse } from '../models/dandan-model.js';
+import { buildIqiyiEpisodeTitle, hasIqiyiEpisodeNumber } from '../utils/iqiyi-title-util.js';
+import { markIqiyiSegmentFailure } from '../utils/iqiyi-segment-util.js';
 
 // =====================
 // 获取爱奇艺弹幕
@@ -513,12 +515,7 @@ export default class IqiyiSource extends BaseSource {
    * @returns {string} 分集标题
    */
   _buildEpisodeTitle(epData) {
-    let title = epData.short_display_name || epData.title || "未知分集";
-    const subtitle = epData.subtitle;
-    if (subtitle && !title.includes(subtitle)) {
-      title = `${title} ${subtitle}`;
-    }
-    return title;
+    return buildIqiyiEpisodeTitle(epData);
   }
 
   /**
@@ -593,20 +590,21 @@ export default class IqiyiSource extends BaseSource {
   _ensureEpisodeNumber(title, animeTitle, order) {
     const episodeNumber = this._resolveEpisodeOrder(order);
     if (episodeNumber === null) return title;
-    const titleNumber = extractEpisodeNumberFromTitle(title);
-    if (titleNumber === null) {
-      // 作品名去掉年份与类型后缀后再与分集标题比对，避免拼接出来的名字对不上
-      const animeName = extractAnimeTitle(animeTitle || "");
-      const prefix = animeName && title.startsWith(animeName) ? animeName : "";
-      const rest = prefix ? title.slice(prefix.length).trim() : title;
-      return prefix
-        ? `${prefix} 第${episodeNumber}集 ${rest}`.trim()
-        : `第${episodeNumber}集 ${rest}`.trim();
+    const episodePattern = /(第\s*)(\d+)(\s*[集话回])/;
+    const numberedTitle = title.match(episodePattern);
+    if (numberedTitle) {
+      if (Number(numberedTitle[2]) === episodeNumber) return title;
+      return title.replace(episodePattern, (_match, prefix, _number, unit) => `${prefix}${episodeNumber}${unit}`);
     }
-    // 标题集号与声明集号不符时改写为声明集号，保留标题原有的集/话/回写法
-    if (titleNumber === episodeNumber) return title;
-    // 提取成功的集号与标题写法一致（第N集/话/回），按同一写法替换
-    return title.replace(new RegExp(`第${titleNumber}([集话回])`), (_m, unit) => `第${episodeNumber}${unit}`);
+    // 保留综艺期号与分段标记，以及接口自带的其他集号写法。
+    if (hasIqiyiEpisodeNumber(title) || extractEpisodeNumberFromTitle(title) !== null) return title;
+    // 作品名去掉年份与类型后缀后再与分集标题比对，避免拼接出来的名字对不上
+    const animeName = extractAnimeTitle(animeTitle || "");
+    const prefix = animeName && title.startsWith(animeName) ? animeName : "";
+    const rest = prefix ? title.slice(prefix.length).trim() : title;
+    return prefix
+      ? `${prefix} 第${episodeNumber}集 ${rest}`.trim()
+      : `第${episodeNumber}集 ${rest}`.trim();
   }
 
   /**
@@ -1098,6 +1096,7 @@ export default class IqiyiSource extends BaseSource {
 
       return this._parseIqiyiProtoDanmu(payload);
     } catch (error) {
+      markIqiyiSegmentFailure(segment);
       log("error", "[iqiyi] 请求分片弹幕失败:", error);
       if (options.throwOnError) throw error;
       return []; // 分片接口保持吞异常返回空数组；整集路径传 throwOnError 以便统计失败分片

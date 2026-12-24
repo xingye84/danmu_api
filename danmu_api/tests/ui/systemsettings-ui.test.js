@@ -9,6 +9,7 @@ import assert from 'node:assert';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { apitestJsContent } from '../../ui/js/apitest.js';
+import { iqiyiManualCommentJsContent } from '../../ui/js/iqiyi-manual-comment.js';
 import { pushDanmuJsContent } from '../../ui/js/pushdanmu.js';
 import { previewJsContent } from '../../ui/js/preview.js';
 import { systemSettingsJsContent } from '../../ui/js/systemsettings.js';
@@ -54,6 +55,7 @@ test('ASS dropdowns, content-type parsing and export guard', async () => {
       downloadDanmuBlob: (blob, name) => downloads.push({ blob, name }),
       fetch: async url => { requests.push(url); return new Response('[Script Info]', { headers: { 'content-type': contentType } }); },
     });
+    vm.runInContext(iqiyiManualCommentJsContent, context);
     vm.runInContext(exportSource, context);
     await context.exportDanmu();
     assert.equal(requests[0], '/api/v2/comment/42?format=ass');

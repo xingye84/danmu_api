@@ -2,6 +2,7 @@ import { globals } from "../../configs/globals.js";
 import { jsonResponse } from "../../utils/http-util.js";
 import { log } from "../../utils/log-util.js";
 import { simplized } from "../../utils/zh-util.js";
+import { prepareIqiyiFongmiEpisodes } from "../../utils/iqiyi-concat-util.js";
 import { convertChineseNumber, extractEpisodeTitle, extractEpisodeNumberFromTitle, extractSeasonNumberFromAnimeTitle, getExplicitSeasonNumber, stripEpisodePlatform, stripNonTitleChars } from "../../utils/common-util.js";
 import { buildEpisodeCatalogs, filterEpisodesByTitle, filterSameEpisodeTitle, getBangumiDataForMatch, resolveCandidateSeason, resolveTitlePreference, scoreAnimePlatform, searchAnime } from "../dandan-api.js";
 import { createPhaseTimer, markStepActive } from "../../utils/pipeline-trace.js";
@@ -374,16 +375,21 @@ function resolveFongmiEpisodeTarget(catalogs, target) {
  * @param {string} apiBase 基础地址
  * @returns {Array} 候选分集数组
  */
-function buildFongmiDanmakuItems(catalogs, apiBase) {
+function buildFongmiDanmakuItems(catalogs, apiBase, rawEpisode) {
   const candidates = [];
 
   for (const { anime, data: bangumiData, seasonNumbers } of catalogs) {
     if (!bangumiData?.success || !bangumiData?.bangumi?.episodes?.length) continue;
 
-    const episodes = filterSameEpisodeTitle(bangumiData.bangumi.episodes, { seasonNumbers });
+    const sourceEpisodes = anime.source === "iqiyi"
+      ? prepareIqiyiFongmiEpisodes(bangumiData.bangumi.episodes, rawEpisode)
+      : bangumiData.bangumi.episodes;
+    const episodes = filterSameEpisodeTitle(sourceEpisodes, { seasonNumbers });
 
     episodes.forEach((episode, index) => {
-      const commentUrl = `${apiBase}/api/v2/comment/${encodeURIComponent(episode.episodeId)}?format=xml`;
+      const commentUrl = episode.iqiyiConcatUrl
+        ? `${apiBase}/api/v2/comment?url=${encodeURIComponent(episode.iqiyiConcatUrl)}&format=xml`
+        : `${apiBase}/api/v2/comment/${encodeURIComponent(episode.episodeId)}?format=xml`;
       candidates.push({
         anime,
         episode,
@@ -464,7 +470,7 @@ export async function getFongmiDanmaku(url, req) {
   const listings = buildEpisodeCatalogs(animes, detailStore, preference, boundaries);
   const catalogs = preference ? [...listings] : listings;
   const target = preference ? resolveFongmiEpisodeTarget(catalogs, episode) : episode;
-  const candidates = buildFongmiDanmakuItems(catalogs, apiBase)
+  const candidates = buildFongmiDanmakuItems(catalogs, apiBase, episode)
     .map(item => ({
       ...item,
       score: scoreFongmiEpisodeMatch(item.anime, item.episode, target, item.index, !preferredPlatform, item.seasonNumber),

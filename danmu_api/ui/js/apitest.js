@@ -28,7 +28,10 @@ function buildDanAnyExportOptgroups() {
 const danAnyExportOptgroupsHtml = buildDanAnyExportOptgroups();
 
 // language=JavaScript
+import { iqiyiManualCommentJsContent } from './iqiyi-manual-comment.js';
+
 export const apitestJsContent = /* javascript */ `
+${iqiyiManualCommentJsContent}
 async function parseDanmuApiResponse(response) {
     const isJson = (response.headers.get('content-type') || '').toLowerCase().includes('json');
     return { data: await (isJson ? response.json() : response.text()), format: isJson ? 'json' : 'text' };
@@ -104,6 +107,7 @@ let danmuTestState = {
     currentDuration: 0,
     currentCollectionEpisodeCount: 0,
     currentSourceUrl: '',
+    currentIqiyiConcatUrl: '',
     currentSearchQuery: '',
     currentCallTrace: null,
     currentManualSearchCallTraceBase: null,
@@ -1574,6 +1578,7 @@ async function fetchDanmuForTest(episodeId, title, source, traceBase, sourceUrl,
     danmuTestState.currentDuration = 0;
     danmuTestState.currentCollectionEpisodeCount = normalizedCollectionCount;
     danmuTestState.currentSourceUrl = getDanmuSourceUrl(sourceUrl);
+    danmuTestState.currentIqiyiConcatUrl = getIqiyiManualCommentAddress(source === 'manual' ? sourceUrl : '');
     danmuTestState.currentSearchQuery = '';
 
     // 隐藏上级面板
@@ -1589,8 +1594,8 @@ async function fetchDanmuForTest(episodeId, title, source, traceBase, sourceUrl,
     resultArea.style.display = 'block';
 
     const startTime = performance.now();
+    const commentUrl = buildIqiyiManualCommentUrl(episodeId, 'json', true, danmuTestState.currentIqiyiConcatUrl);
     try {
-        const commentUrl = '/api/v2/comment/' + episodeId + '?format=json&duration=true';
         const data = normalizedCollectionCount > 1
             ? await fetchHongguoCollectionDanmu(episodeId, resultArea, requestId)
             : await fetch(buildApiUrl(commentUrl)).then(resp => {
@@ -1679,7 +1684,6 @@ async function fetchDanmuForTest(episodeId, title, source, traceBase, sourceUrl,
         setTimeout(() => resultArea.scrollIntoView({ behavior: 'smooth', block: 'start' }), 10);
     } catch (e) {
         if (!isCurrentDanmuRequest(requestId)) return;
-        const commentUrl = '/api/v2/comment/' + episodeId + '?format=json&duration=true';
         finishDanmuCallFailure(requestTrace, startTime, {
             name: '弹幕',
             method: 'GET',
@@ -1784,7 +1788,7 @@ async function exportDanmu() {
             addLog('导出合集弹幕 ' + format + ' 成功（复用已下载数据）', 'success');
             return;
         }
-        const resp = await fetch(buildApiUrl('/api/v2/comment/' + id + '?format=' + encodeURIComponent(format)));
+        const resp = await fetch(buildApiUrl(buildIqiyiManualCommentUrl(id, format, false, danmuTestState.currentIqiyiConcatUrl)));
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
         const contentType = (resp.headers && resp.headers.get ? (resp.headers.get('content-type') || '') : '').toLowerCase();
