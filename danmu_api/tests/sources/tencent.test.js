@@ -83,6 +83,19 @@ test('tencent 标题字段规范化与兜底', () => {
   );
 });
 
+test('tencent dan-any normalization splits large episode payloads into bounded batches', () => {
+  const source = new TencentSource();
+  const comments = Array.from({ length: 12001 }, (_, index) => ({ id: index }));
+
+  const specs = source.buildDanAnyPayload(comments);
+
+  assert.deepEqual(specs.map(spec => spec.payload.barrage_list.length), [5000, 5000, 2001]);
+  assert.equal(specs[0].payload.barrage_list[0].id, 0);
+  assert.equal(specs[1].payload.barrage_list[0].id, 5000);
+  assert.equal(specs[2].payload.barrage_list.at(-1).id, 12000);
+  assert.ok(specs.every(spec => spec.options.extractLikes && spec.options.preserveGradient));
+});
+
 test('tencent getVideoDuration 支持 JSONP 字符串和已解析对象', async () => {
   const source = new TencentSource();
 
