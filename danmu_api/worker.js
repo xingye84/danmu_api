@@ -27,6 +27,7 @@ import {
     handleCookieSave
 } from "./utils/cookie-util.js";
 import { ensureRemoteTitleMapping } from './utils/remote-title-mapping-util.js';
+import { buildOutboundResponse, buildOutboundWebResponse } from './utils/gzip-response-util.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createTrace, currentTrace, finishTrace, markHandlerStart, maskTraceQueryString, runWithTrace, setTracePersistHook, traceStep, useAsyncLocalStorage } from './utils/pipeline-trace.js';
 import { isIpInCidr } from './utils/http-shared-ssrf.js';
@@ -769,6 +770,7 @@ function detectDeployPlatform(env) {
   return isRunningOnVercel() ? "vercel" : "cloudflare";
 }
 
+export const config = { maxDuration: 60 };
 // 请求记录与详情必须同批落盘，避免重启后出现有详情但无请求记录；失败不影响请求结果
 const REQUEST_RECORD_PERSIST_KEYS = { keys: ['reqRecords', 'todayReqNum', 'pipelineTraces'] };
 let tracePersistTimer = null;
@@ -872,6 +874,9 @@ export default {
     const response = await handleRequestWithTrace(request, env, detectDeployPlatform(env), clientIp, ctx);
     // 边缘运行时在响应返回后延长生命周期，容纳可能在途的 Bangumi Data 后台静默下载
     extendBangumiDownloadLifecycle(ctx);
+    if (isRunningOnVercel()) {
+      return buildOutboundWebResponse(response, request.headers.get('accept-encoding'), { forceGzip: true });
+    }
     return response;
   },
 };
@@ -918,16 +923,12 @@ export async function netlifyHandler(event, context) {
   // 调用核心处理函数
   const response = await handleRequestWithTrace(request, process.env, "netlify", clientIp, context);
 
-  // 转换为 Netlify 响应格式
-  const headers = {};
-  response.headers.forEach((value, key) => {
-    headers[key] = value;
-  });
-
+  const outbound = await buildOutboundResponse(response, event.headers?.['accept-encoding'] || event.headers?.['Accept-Encoding']);
   return {
-    statusCode: response.status,
-    headers,
-    body: await response.text(),
+    statusCode: outbound.status,
+    headers: outbound.headers,
+    body: outbound.isBase64Encoded ? outbound.body.toString('base64') : outbound.body.toString('utf8'),
+    isBase64Encoded: outbound.isBase64Encoded,
   };
 }
 
