@@ -3,6 +3,7 @@ import { recordTitleDecision } from './pipeline-trace.js';
 import { sourceLogContext } from './http-util.js';
 import { log } from './log-util.js'
 import { simplized } from './zh-util.js';
+import { hasConflictingCompactSeason } from './compact-season-title-util.js';
 import { normalizePlatformGroup } from './platform-util.js';
 
 // =====================
@@ -471,6 +472,8 @@ export function titleMatches(title, query, parsedSeason = null, forceNonStrict =
   const titleText = String(title);
   const queryText = String(query);
   if (!titleText || !queryText) return finish(false, '标题或搜索词为空');
+
+  if (hasConflictingCompactSeason(titleText, queryText, parsedSeason, normalizeTitleForMatch, getExplicitSeasonNumber, globals.titleNoiseFilter)) return finish(false, '季度校验：标题与查询的季号不一致');
 
   // 策略1：严格模式仅允许头部或完全匹配（forceNonStrict 为 true 时跳过，用于偏好记录等场景）
   if (strictMode) {
