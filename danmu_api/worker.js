@@ -11,6 +11,7 @@ import { getComment, getCommentByUrl, getSegmentComment, matchAnime, resolveComm
 import { getManualBangumi } from "./apis/iqiyi-manual-bangumi-api.js";
 import { handleFavoriteAdd, handleFavoriteList, handleFavoriteRefresh, handleFavoriteRemove, handleFavoriteSchedule } from "./apis/favorite-api.js";
 import { getFongmiDanmaku } from "./apis/clients/fongmi-api.js";
+import { handleFongmiManualCorrection } from "./apis/clients/fongmi-manual-correction.js";
 import { handleConfig, handleUI, handleLogs, handleClearLogs, handleDeploy, handleClearCache, handleReqRecords, handleInterfaceDetail, handleCacheAnimes, handleRemoteMappingRefresh, handleRemoteAutoMatchMappingRefresh } from "./apis/system-api.js";
 import { handleForwardTrace } from "./apis/forward-trace-api.js";
 import { handleSetEnv, handleAddEnv, handleDelEnv, handleAiVerify, handleDandanplayVerify } from "./apis/env-api.js";
@@ -208,6 +209,7 @@ async function handleRequest(req, env, deployPlatform, clientIp, lifecycleContex
     '/api/v2/favorite',
     '/api/v2/search/episodes',
     '/api/v2/fongmi/danmaku',
+    '/api/v2/fongmi/manual-correction',
     '/danmaku',
     '/api/v2/bangumi',
     '/api/v2/comment',
@@ -480,7 +482,12 @@ async function handleRequest(req, env, deployPlatform, clientIp, lifecycleContex
 
   // GET|POST /、/danmaku 或 /api/v2/fongmi/danmaku
   if (isFongmiDanmakuRequest(path, method, url)) {
-    return getFongmiDanmaku(url, req);
+    return getFongmiDanmaku(url, req, clientIp);
+  }
+
+  // POST /api/v2/fongmi/manual-correction
+  if (path === "/api/v2/fongmi/manual-correction" && method === "POST") {
+    return handleFongmiManualCorrection(req);
   }
 
   // GET /api/v2/match

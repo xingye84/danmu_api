@@ -7,6 +7,7 @@ import { setSearchCache } from '../../utils/cache-util.js';
 import { addFavorite } from '../../utils/favorite-util.js';
 import AIClient from '../../utils/ai-util.js';
 import VodSource from '../../sources/vod.js';
+import { getSourceByKey } from '../../sources/registry.js';
 import { mockJsonResponse, withMockFetch } from '../helpers/context.js';
 import { createFavoriteAnime, favoriteSearchResult, resetFavoriteState } from '../helpers/favorites.js';
 
@@ -570,10 +571,14 @@ test('FongMi 首条与自动匹配指向同一集，兼容仅有全剧编号的�
   }
 });
 
-test('FongMi 不按重叠的原始集号去重或抢排，首选缺集时回退到同集', async () => {
+test('FongMi 不按重叠的原始集号去重或抢排，首选缺集时回退到同集', async t => {
   const first = numberedSeason('甲剧 第一季', 914088, 1, 2);
   const qq = ['【qq】第3集', '【qq】第5集', '【qq】第6集'];
   const mango = ['【imgo】第1集', '【imgo】第2集', '【imgo】第3集', '【imgo】第4集'];
+  // 首选平台缺集时会刷新片单，模拟上游无新增结果，避免依赖真实片源。
+  for (const source of Globals.envs.sourceOrderArr) {
+    t.mock.method(getSourceByKey(source), 'search', async () => []);
+  }
   for (const labels of [[...mango, ...qq], [...qq, ...mango]]) {
     const second = makeAnime('甲剧第二季', 914090, '360', labels);
     seedSeasonMatch([first, second], '甲剧->qq');

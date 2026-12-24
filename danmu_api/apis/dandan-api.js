@@ -44,6 +44,7 @@ import {
 import { getTMDBChineseTitle, getTmdbSeasonBoundaries, resolveRecoveryContext, inspectRecoveryCandidate, isProvenWrongEpisode } from "../utils/tmdb-util.js";
 import { applyMergeLogic, mergeDanmakuList, MERGE_DELIMITER, alignSourceTimelines, sanitizeUrl } from "../utils/merge-util.js";
 import { getHanjutvSourceLabel } from "../utils/hanjutv-util.js";
+import { rememberFongmiCommentPreference } from "./clients/fongmi-prefer.js";
 import AIClient from '../utils/ai-util.js';
 import { getSourceByKey, getSourceMetaByKey, getSourceLabel, getLogNameByKey } from "../sources/registry.js";
 import { isHongguoPlayerUrl, isHongguoSeriesId } from "../sources/hongguo.js";
@@ -810,12 +811,12 @@ async function executeSourceHandlers(resultData, queryTitle, targetAnimesList, r
 }
 
 // Extracted function for GET /api/v2/search/anime
-export async function searchAnime(url, preferAnimeId = null, preferSource = null, detailStore = null, targetPlatform = null, forceRefresh = false, preference = resolveTitlePreference(url.searchParams.get('keyword'), undefined, parseOptionalNumber(url.searchParams.get('season'))), matchCacheFallback = null, recoveryOnly = false) {
+export async function searchAnime(url, preferAnimeId = null, preferSource = null, detailStore = null, targetPlatform = null, options = {}, preference = resolveTitlePreference(url.searchParams.get('keyword'), undefined, parseOptionalNumber(url.searchParams.get('season'))), matchCacheFallback = null, recoveryOnly = false) {
   // 单次搜索请求内启用 HTTP 响应复用缓存: 作为各源通用的请求级复用安全网, 借助 AsyncLocalStorage 做请求级隔离
   if (httpCacheContext.getStore()) {
-    return searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, forceRefresh, preference, matchCacheFallback, recoveryOnly);
+    return searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, options, preference, matchCacheFallback, recoveryOnly);
   }
-  return runWithHttpCache(() => searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, forceRefresh, preference, matchCacheFallback, recoveryOnly));
+  return runWithHttpCache(() => searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, options, preference, matchCacheFallback, recoveryOnly));
 }
 
 // 从详情缓存里解析动漫的详情数据
@@ -908,7 +909,7 @@ function orderSearchResults(animes, preference, getEpisodePlatforms, platform = 
   });
 }
 
-async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, forceRefresh, preference, matchCacheFallback, recoveryOnly = false) {
+async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, targetPlatform, options, preference, matchCacheFallback, recoveryOnly) {
   let queryTitle = url.searchParams.get("keyword") || "";
 
   // 搜索·缓存查询 阶段开始：本阶段内的配置读取与查询预处理统一归属到此，便于排错定位
@@ -933,6 +934,10 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
     : "";
   let tmdbSeasonBoundaries = null;
   log("info", `[system] [searchAnime] Search anime with keyword: ${queryTitle}, target season: ${querySeason}, target episode: ${queryEpisode}`);
+  const sourceOrderOverride = Array.isArray(options?.sourceOrderOverride) ? options.sourceOrderOverride : null;
+  const searchSourceOrder = sourceOrderOverride !== null ? sourceOrderOverride : globals.sourceOrderArr;
+  const cacheKeySuffix = options?.cacheKeySuffix ? `::${options.cacheKeySuffix}` : "";
+  const forceRefresh = options === true || options?.forceRefresh === true;
 
   // 关键字为空直接返回，不用多余查询
   if (queryTitle === "") {
@@ -956,14 +961,15 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
   }
 
   const requestAnimeDetailsMap = detailStore instanceof Map ? detailStore : new Map();
-  const cacheKey = querySeason !== null ? `${queryTitle}_S${querySeason}` : queryTitle;
+  const searchCacheKey = season => `${season !== null ? `${queryTitle}_S${season}` : queryTitle}${cacheKeySuffix}`;
+  const cacheKey = searchCacheKey(querySeason);
   const scopedCacheKey = season => matchCacheFallback?.year
-    ? matchSearchCacheKey(queryTitle, matchCacheFallback.year, season) : null;
+    ? matchSearchCacheKey(`${queryTitle}${cacheKeySuffix}`, matchCacheFallback.year, season) : null;
   const readExactCache = (key, details) => getExactMatchCache(key, details, matchCacheFallback?.year, querySeason);
   const readCache = key => getSearchCache(key, requestAnimeDetailsMap, matchCacheFallback?.year);
   const storeSearchResults = (season, results) => {
     if (matchCacheFallback?.deferCacheWrite) return;
-    const key = season !== null ? `${queryTitle}_S${season}` : queryTitle;
+    const key = searchCacheKey(season);
     setSearchCache(key, results, requestAnimeDetailsMap);
     const scopedKey = scopedCacheKey(season);
     if (scopedKey) {
@@ -972,7 +978,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
       cached.matchRequestYear = matchCacheFallback.year;
       cached.searchCacheTitle = queryTitle;
       cached.searchCacheAliases = aliases;
-      setMatchSearchCache(queryTitle, matchCacheFallback.year, season, results, requestAnimeDetailsMap, aliases);
+      setMatchSearchCache(`${queryTitle}${cacheKeySuffix}`, matchCacheFallback.year, season, results, requestAnimeDetailsMap, aliases);
     }
   };
   const cachedEpisodeSatisfied = (results, details, key) => {
@@ -1108,11 +1114,12 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
 
   // 如果带季度的特定缓存未命中，尝试获取不带季度的通用搜索缓存
   if (!forceRefresh && cachedResults === null && hasSeasonValue(querySeason) && Number(querySeason) !== 0) {
-    const genericCachedResults = readCache(queryTitle);
+    const genericCacheKey = searchCacheKey(null);
+    const genericCachedResults = readCache(genericCacheKey);
     if (genericCachedResults !== null) {
       log("info", `[system] [searchAnime] Cache miss for ${cacheKey}, fallback to generic cache for ${queryTitle}`);
       cachedResults = genericCachedResults;
-      cachedKey = queryTitle;
+      cachedKey = genericCacheKey;
     }
   }
 
@@ -1138,7 +1145,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
       let cacheMissed = false;
       
       while (!satisfied && !cacheMissed) {
-        const nextCacheKey = `${queryTitle}_S${currentS}`;
+        const nextCacheKey = searchCacheKey(currentS);
         const nextScoped = scopedCacheKey(currentS) ? readExactCache(scopedCacheKey(currentS), requestAnimeDetailsMap) : null;
         const nextCache = nextScoped?.results ?? readCache(nextCacheKey);
         if (nextCache !== null && nextCache.length > 0) {
@@ -1334,7 +1341,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
   const sourceSearchStartedAt = Date.now();
   try {
     // 根据 sourceOrderArr 动态构建逐源管道：每个源形成独立的 search → handleAnimes 流水线
-    log("info", `[system] [LogVar-API] Search sourceOrderArr: ${globals.sourceOrderArr}`);
+    log("info", `[system] [LogVar-API] Search sourceOrderArr: ${searchSourceOrder}`);
 
     // 搜索·逐源检索 阶段开始
     markStepActive('搜索·逐源检索');
@@ -1344,7 +1351,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
 
     // 源Key到对应搜索Promise的映射：统一从注册表查实例与日志标签，新增源无需改此处分发
     const sourceSearchMap = {};
-    for (const source of globals.sourceOrderArr) {
+    for (const source of searchSourceOrder) {
       const meta = getSourceMetaByKey(source);
       if (!meta) {
         log("warn", `[system] [LogVar-API] 未注册的源键 "${source}"，已跳过`);
@@ -1360,7 +1367,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
 
     // 构建逐源管道：每个源 search 完成后，通过 executeSourceHandlers 处理 handleAnimes
     // 传入仅含当前源数据的 resultData，使 executeSourceHandlers 仅处理该源
-    const pipelineTasks = globals.sourceOrderArr.map(source => {
+    const pipelineTasks = searchSourceOrder.map(source => {
       const isolatedAnimes = [];
       const isolatedDetailStore = new Map();
       const task = { key: source, animes: isolatedAnimes, detailStore: isolatedDetailStore, startedAt: Date.now(), elapsedMs: 0, promise: null };
@@ -1440,11 +1447,11 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
       label: '逐源检索结果',
       kind: 'stats',
       context: {
-        检索顺序: globals.sourceOrderArr.map(key => getSourceLabel(key)).join(' → '),
-        源数量: globals.sourceOrderArr.length,
+        检索顺序: searchSourceOrder.map(key => getSourceLabel(key)).join(' → '),
+        源数量: searchSourceOrder.length,
       },
       // 聚合源一个条目可联动多个平台产出，保留数可能多于原始候选数，需在摘要中说明避免读者误解
-      summary: `${globals.sourceOrderArr.length} 个源共返回 ${rawTotal} 条候选，逐源保留 ${keptTotal} 条`
+      summary: `${searchSourceOrder.length} 个源共返回 ${rawTotal} 条候选，逐源保留 ${keptTotal} 条`
         + (keptTotal > rawTotal ? '（含聚合源联动产出）' : '')
         + (keptTotal !== curAnimes.length ? `，跨源去重后 ${curAnimes.length} 条` : '')
         + (droppedSources.length > 0 ? `，${droppedSources.length} 个源无结果` : ''),
@@ -1456,7 +1463,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
     traceStep('搜索·逐源检索', sourceSearchStartedAt, {
       status: curAnimes.length === 0 ? 'empty' : 'ok',
       reason: curAnimes.length === 0 ? '所有源均未返回可用候选' : undefined,
-      inputs: { sources: globals.sourceOrderArr },
+      inputs: { sources: searchSourceOrder },
       outputs: { count: curAnimes.length },
     });
 
@@ -1477,7 +1484,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
     // 若未包含且用户指定了季度，推导最大季并扩展至后续季以辅助跨季匹配
     if (!recoveryOnly && !isEpisodeSatisfied && querySeason > 0) {
       let maxSeason = querySeason;
-      for (const source of globals.sourceOrderArr) {
+      for (const source of searchSourceOrder) {
         const rawAnimes = resultData[source];
         if (Array.isArray(rawAnimes)) {
           for (const item of rawAnimes) {
@@ -1521,7 +1528,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
         });
 
         const expandPromises = [];
-        for (const source of globals.sourceOrderArr) {
+        for (const source of searchSourceOrder) {
           if (!resultData[source]) continue;
           // 在PLATFORM_ORDER模式下，跳过已满足平台的对应源；unsatisfied为空时不跳过
           if (targetPlatform && unsatisfiedPlatforms.size > 0 && !unsatisfiedPlatforms.has(source)) continue;
@@ -1655,8 +1662,9 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
     const responseAnimes = curAnimes.map(({ links, ...pureAnime }) => pureAnime);
 
     // 缓存搜索结果
-    if (responseAnimes.length > 0) {
-      if (forceRefresh && !matchCacheFallback?.deferCacheWrite) removeRelatedSearchCaches(queryTitle, { matchOnly: true });
+    const shouldCacheResults = responseAnimes.length > 0 && !matchCacheFallback?.deferCacheWrite;
+    if (shouldCacheResults) {
+      if (forceRefresh) removeRelatedSearchCaches(queryTitle, { matchOnly: true });
       storeSearchResults(querySeason, responseAnimes);
     }
 
@@ -1665,8 +1673,7 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
       reason: responseAnimes.length === 0 ? '本次搜索未返回任何结果' : undefined,
       outputs: {
         finalCount: responseAnimes.length,
-        // 结果为空时不写搜索缓存，下次请求会重新检索；有结果时命中缓存可省去逐源请求
-        searchCacheWritten: responseAnimes.length > 0,
+        searchCacheWritten: shouldCacheResults,
         count: responseAnimes.length,
       },
     });
@@ -4606,6 +4613,7 @@ export async function getComment(path, queryFormat, segmentFlag, clientIp, inclu
     );
   }
   log("info", `[system] [LogVar-API] Fetched comment ID: ${commentId}`);
+  rememberFongmiCommentPreference(commentId, animeTitle, clientIp);
 
   // 检查弹幕缓存（含 L2 持久化与过期兜底快照）
   markStepActive('弹幕·缓存查询');

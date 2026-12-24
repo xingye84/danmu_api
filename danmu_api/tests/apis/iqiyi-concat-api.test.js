@@ -3,12 +3,16 @@ import test from 'node:test';
 import { Globals } from '../../configs/globals.js';
 import { prepareIqiyiFongmiEpisodes, decodeIqiyiConcat, IQIYI_CONCAT_PREFIX } from '../../utils/iqiyi-concat-util.js';
 import { getIqiyiConcatComment } from '../../apis/clients/iqiyi-concat-api.js';
+import { getFongmiDanmaku } from '../../apis/clients/fongmi-api.js';
 import { getBangumi, getCommentByUrl, filterSameEpisodeTitle } from '../../apis/dandan-api.js';
 import { getManualBangumi } from '../../apis/iqiyi-manual-bangumi-api.js';
-import { getCommentCache } from '../../utils/cache-util.js';
+import { getCommentCache, setSearchCache } from '../../utils/cache-util.js';
 import { getSourceByKey } from '../../sources/registry.js';
+import { handleFongmiManualCorrection } from '../../apis/clients/fongmi-manual-correction.js';
+import { parseOffsetRules } from '../../utils/offset-util.js';
 import { decodeDanmuWatermark } from '../../utils/watermark-util.js';
 import IqiyiSource from '../../sources/iqiyi.js';
+import { handleRequest } from '../../worker.js';
 
 const FIRST = 'https://www.iqiyi.com/v_21ue20a528s.html';
 const SECOND = 'https://www.iqiyi.com/v_18jtm4wm8uk.html';
@@ -157,6 +161,52 @@ test('iqiyi concat returns available content without guessing unknown duration',
   assert.equal((await getIqiyiConcatComment('iqiyi-concat:bad', source, 'xml', false, false)).status, 400);
 });
 
+test('reported manual preference produces a single XML URL and public comment dispatch decodes it', async t => {
+  const globals = resetConfig();
+  const anime = { animeId: 8256680, bangumiId: '249m6jnptgg', animeTitle: '萌探探探案第2季(2022)【综艺】from iqiyi', source: 'iqiyi' };
+  const originalName = '萌探探探案 1~2 真人秀';
+  globals.lastSelectMap.set(originalName, {
+    animeIds: [anime.animeId], preferBySeason: { default: String(anime.animeId) },
+    sourceBySeason: { default: 'iqiyi' }, explicitBySeason: { default: true }, fongmiCorrectedTitle: '萌探探探案'
+  });
+  const details = { ...anime, links: [...pair(2), ...pair()].map(e => ({ id: e.episodeId, title: e.episodeTitle, url: e.url })) };
+  globals.animes = [details];
+  setSearchCache('萌探探探案::fongmi-source:iqiyi', [anime], new Map([[anime.bangumiId, details]]));
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('must use cached search'); });
+  const url = new URL('https://test.invalid/api/v2/fongmi/danmaku');
+  url.searchParams.set('name', originalName);
+  url.searchParams.set('episode', RAW);
+  const items = await (await getFongmiDanmaku(url, new Request(url), 'iqiyi-test')).json();
+  assert.equal(items.length, 1);
+  assert.match(items[0].name, /第3期上/);
+  const commentUrl = new URL(items[0].url);
+  assert.equal(commentUrl.pathname, '/api/v2/comment');
+  assert.equal(commentUrl.searchParams.get('format'), 'xml');
+  assert.deepEqual(decodeIqiyiConcat(commentUrl.searchParams.get('url')), [FIRST, SECOND]);
+  const source = getSourceByKey('iqiyi');
+  t.mock.method(source, 'getEpisodeDanmuSegments', async target => ({ duration: 100, segmentList: [{ url: target }] }));
+  t.mock.method(source, 'getEpisodeSegmentDanmu', async ({ url: target }) => [{ showTime: '2', color: 'ffffff', content: target === FIRST ? 'first' : 'second' }]);
+  const response = await getCommentByUrl(commentUrl.searchParams.get('url'), 'xml', false);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /<d p="102\.0+,/);
+});
+
+test('non-iqiyi FongMi candidates retain their original titles and comment route', async t => {
+  const globals = resetConfig();
+  globals.sourceOrderArr = ['youku'];
+  const anime = { animeId: 777, bangumiId: 'youku-test', animeTitle: '测试综艺【综艺】from youku', source: 'youku' };
+  const details = { ...anime, links: pair().map(e => ({ id: e.episodeId, title: e.episodeTitle.replace('qiyi', 'youku'), url: e.url })) };
+  globals.animes = [details];
+  globals.lastSelectMap.set('测试综艺', { animeIds: [777], sourceBySeason: { default: 'youku' }, preferBySeason: { default: '777' } });
+  setSearchCache('测试综艺::fongmi-source:youku', [anime], new Map([[anime.bangumiId, details]]));
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('must use cached search'); });
+  const url = new URL('https://test.invalid/api/v2/fongmi/danmaku?name=测试综艺');
+  const items = await (await getFongmiDanmaku(url, new Request(url))).json();
+  assert.ok(items.length > 0);
+  assert.match(items[0].name, /第0集/);
+  assert.ok(items.every(item => /\/comment\/\d+\?format=xml$/.test(item.url)));
+});
+
 test('iqiyi combines continuous parts one through four, but not missing or duplicate parts', () => {
   const episodes = fourParts();
   const combined = prepareIqiyiFongmiEpisodes([...episodes].reverse(), RAW);
@@ -203,6 +253,25 @@ test('iqiyi manual merge does not add virtual items to non-iqiyi titles', async 
   globals.animes = [anime];
   const data = await (await getManualBangumi('/api/v2/bangumi/8256680')).json();
   assert.equal(data.bangumi.episodes.some(e => e.episodeTitle.includes('合并分段')), false);
+});
+
+test('FongMi exact part playback chooses the right single video without AI, including parts three and four', async t => {
+  const globals = resetConfig();
+  const anime = { animeId: 8256680, bangumiId: '249m6jnptgg', animeTitle: '萌探探探案第2季(2022)【综艺】from iqiyi', source: 'iqiyi' };
+  const details = { ...anime, links: fourParts().map(e => ({ id: e.episodeId, title: e.episodeTitle, url: e.url })) };
+  globals.animes = [details];
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('must use cached search'); });
+  for (const explicit of [false, true]) {
+    globals.lastSelectMap.set('萌探探探案', { animeIds: [anime.animeId], preferBySeason: { default: anime.animeId }, sourceBySeason: { default: 'iqiyi' }, explicitBySeason: { default: explicit } });
+    setSearchCache('萌探探探案::fongmi-source:iqiyi', [anime], new Map([[anime.bangumiId, details]]));
+    for (const [index, suffix] of ['一', '二', '三', '四'].entries()) {
+      const url = new URL('https://test.invalid/api/v2/fongmi/danmaku?name=萌探探探案');
+      url.searchParams.set('episode', `第03期上(${suffix}).mp4`);
+      const items = await (await getFongmiDanmaku(url, new Request(url))).json();
+      assert.equal(items.length, 1, `${suffix}, manual=${explicit}`);
+      assert.match(items[0].url, new RegExp(`/comment/${50270 + index}\\?format=xml$`));
+    }
+  }
 });
 
 test('four-part timeline uses the sum of all preceding true durations', async () => {
@@ -322,4 +391,44 @@ test('valid empty iqiyi segments keep their original behavior', async t => {
   const source = new IqiyiSource();
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
   assert.deepEqual(await source.getEpisodeSegmentDanmu({ url: 'https://cmts.iqiyi.com/bullet/empty.br' }), []);
+});
+
+test('concat reuses original manual correction and applies current offset rules even on cached responses', async t => {
+  const globals = resetConfig();
+  const anime = { animeId: 8256680, bangumiId: '249m6jnptgg', animeTitle: '萌探探探案第2季(2022)【综艺】from iqiyi', source: 'iqiyi' };
+  const details = { ...anime, links: pair().map(e => ({ id: e.episodeId, title: e.episodeTitle, url: e.url })) };
+  globals.animes = [details];
+  globals.lastSelectMap.set('萌探探探案', { animeIds: [anime.animeId, 999], preferBySeason: { default: 999 }, sourceBySeason: { default: 'iqiyi' } });
+  const correction = new Request('https://test.invalid/api/v2/fongmi/manual-correction', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ originalName: '萌探探探案', searchName: '萌探探探案', animeId: anime.animeId, source: 'iqiyi', episodeId: 40270 })
+  });
+  assert.equal((await (await handleFongmiManualCorrection(correction)).json()).remembered, true);
+  assert.equal(globals.lastSelectMap.get('萌探探探案').preferBySeason.default, String(anime.animeId));
+  const preference = JSON.stringify([...globals.lastSelectMap]);
+  const address = prepareIqiyiFongmiEpisodes(pair(), RAW)[0].iqiyiConcatUrl;
+  const source = getSourceByKey('iqiyi');
+  t.mock.method(source, 'getEpisodeDanmuSegments', async url => ({ duration: 100, segmentList: [{ url }] }));
+  t.mock.method(source, 'getEpisodeSegmentDanmu', async () => [{ showTime: '2', color: 'ffffff', content: 'test' }]);
+  const url = new URL('https://test.invalid/api/v2/comment');
+  url.searchParams.set('url', address);
+  url.searchParams.set('format', 'json');
+  const env = { LOG_LEVEL: 'error', COMMENT_CACHE_MIN_COUNT: '0', DANMU_OFFSET: '萌探探探案/S02/E03@iqiyi:5' };
+  let data = await (await handleRequest(new Request(url), env, 'test', 'concat-review')).json();
+  assert.equal(data.success, true);
+  assert.equal(JSON.stringify([...globals.lastSelectMap]), preference);
+  assert.equal(globals.lastSelectMap.get('萌探探探案').explicitBySeason.default, true);
+  assert.deepEqual(data.comments.map(c => Number(c.p.split(',')[0])), [7, 107]);
+  assert.deepEqual(getCommentCache(address).map(c => Number(c.p.split(',')[0])), [2, 102]);
+  // 组合请求只读原来的手动记忆，缓存命中时也不额外写入偏好。
+  await handleRequest(new Request(url), env, 'test', 'concat-review');
+  assert.equal(JSON.stringify([...globals.lastSelectMap]), preference);
+  globals.danmuOffsetRules = parseOffsetRules('萌探探探案/S02/E03@iqiyi:10');
+  data = await (await getCommentByUrl(address, 'json', false)).json();
+  assert.deepEqual(data.comments.map(c => Number(c.p.split(',')[0])), [12, 112]);
+  globals.danmuOffsetRules = parseOffsetRules('萌探探探案/S02/E03@iqiyi%:20');
+  // 时长随组合缓存保存，不因视频信息接口暂时不可用而阻止返回已有内容。
+  t.mock.method(source, 'getEpisodeDanmuSegments', async () => { throw new Error('cached response must not refetch metadata'); });
+  data = await (await getCommentByUrl(address, 'json', false)).json();
+  assert.deepEqual(data.comments.map(c => Number(c.p.split(',')[0])), [2.2, 112.2]);
 });
