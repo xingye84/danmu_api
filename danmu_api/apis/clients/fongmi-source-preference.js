@@ -104,7 +104,7 @@ function createEpisodeMatcher({ name, title, episode, titleSeason, releaseYear, 
       if (!byAnime.has(candidate.anime)) byAnime.set(candidate.anime, []);
       byAnime.get(candidate.anime).push(candidate);
     }
-    return [...byAnime.values()].map(group => matchCachedFongmiEpisode(target, group)).filter(Boolean);
+    return [...byAnime.values()].map(group => matchCachedFongmiEpisode(target, group, title)).filter(Boolean);
   }
 
   function inspect(snapshot, preference, seasonYear = null) {

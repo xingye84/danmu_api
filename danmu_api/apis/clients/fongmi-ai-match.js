@@ -4,8 +4,10 @@ import { httpPost } from "../../utils/http-util.js";
 import { setRedisKey } from "../../utils/redis-util.js";
 import { setLocalRedisKey } from "../../utils/local-redis-util.js";
 import { convertChineseNumber, stripEpisodePlatform } from "../../utils/common-util.js";
+import { belongsToFongmiSeries } from "./fongmi-edition.js";
 import { canSelectFongmiOrdinalCandidate, extractFongmiOrdinalSeason } from "./fongmi-ordinal-candidate.js";
 import { isFongmiTvSeries } from "./fongmi-prefer.js";
+import { hasYoukuGeneratedPeriod } from "./fongmi-youku-episode.js";
 
 const FONGMI_AI_STRONG_SCORE = 4000;
 const FONGMI_AI_SAFE_SCORE_GAP = 5000;
@@ -272,7 +274,7 @@ function findFocusedEpisodeCandidate(focus, candidates) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-function narrowFocusedCandidates(focus, candidates, manualWork) {
+function narrowFocusedCandidates(episode, focus, candidates, manualWork, name) {
   const checkNumber = focus.episodeNo && (manualWork || focus.date || focus.partToken);
   const checkPart = focus.partToken && (focus.episodeNo || focus.date);
   if (!checkNumber && !checkPart) return false;
@@ -282,8 +284,34 @@ function narrowFocusedCandidates(focus, candidates, manualWork) {
     return (!checkNumber || extractCandidateEpisodeNo(candidate) === focus.episodeNo) &&
       (!checkPart || extractEpisodePartToken(title) === focus.partToken);
   });
+  if (checkNumber && focus.date?.year != null && focus.partToken && matches.every(candidate => {
+    const date = extractFongmiEpisodeDate(candidate.episode.episodeTitle);
+    return date && !datesMatch(focus.date, date);
+  })) {
+    const fallback = findYoukuDatedCandidate(episode, focus, candidates, name);
+    if (fallback) matches.splice(0, matches.length, fallback);
+  }
   candidates.splice(0, candidates.length, ...matches);
   return !matches.length;
+}
+
+function findYoukuDatedCandidate(episode, focus, candidates, name) {
+  const issue = extractRegularEpisodeNo(stripEpisodeFileMetadata(episode));
+  if (!name || issue?.suffix !== "期" || issue.value !== focus.episodeNo ||
+      /正片/.test(episode) || FONGMI_SPECIAL_EPISODE_VERSION_RE.test(episode)) return null;
+
+  const youku = candidates.filter(({ anime }) => anime.source === "youku" && belongsToFongmiSeries({ animeTitle: name }, anime));
+  const [first] = youku;
+  if (!first || !youku.every(candidate => sameCandidateWork(first, candidate))) return null;
+
+  const matches = youku.filter(candidate => {
+    const title = candidate.episode.episodeTitle;
+    const date = extractFongmiEpisodeDate(title);
+    return date?.year === focus.date.year && datesMatch(focus.date, date) && extractEpisodePartToken(title) === focus.partToken;
+  });
+  const [candidate] = matches;
+  return matches.length === 1 && hasYoukuGeneratedPeriod(candidate) && canSelectFongmiOrdinalCandidate(episode, candidate)
+    ? candidate : null;
 }
 
 function keepOnlyCandidate(candidates, candidate) {
@@ -518,7 +546,7 @@ function matchFongmiExactEpisodeVersion(episode, candidates) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export function matchCachedFongmiEpisode(episode, candidates) {
+export function matchCachedFongmiEpisode(episode, candidates, name) {
   const target = stripEpisodeCollectionMetadata(episode).trim();
   if (!target) return null;
   if (hasFongmiEpisodeVersion(target)) return matchFongmiExactEpisodeVersion(target, candidates);
@@ -526,7 +554,7 @@ export function matchCachedFongmiEpisode(episode, candidates) {
   const focus = buildFongmiAiFocus(target);
   if (focus.date) {
     const scopedCandidates = [...candidates];
-    if (narrowFocusedCandidates(focus, scopedCandidates, true) || !scopedCandidates.length) return null;
+    if (narrowFocusedCandidates(target, focus, scopedCandidates, true, name) || !scopedCandidates.length) return null;
     return selectDateCandidate(target, focus, scopedCandidates);
   }
 
@@ -547,7 +575,7 @@ export function matchCachedFongmiManualEpisode(episode, candidates, key) {
   const target = stripEpisodeCollectionMetadata(episode);
   const focus = buildFongmiAiFocus(target);
   const scoped = [...candidates];
-  if (narrowFocusedCandidates(focus, scoped, true) || !scoped.length) return null;
+  if (narrowFocusedCandidates(target, focus, scoped, true, key) || !scoped.length) return null;
   return focus.date ? selectDateCandidate(target, focus, scoped)
     : findPreferredCandidate(target, focus, scoped, { candidates: scoped, explicit: true, key });
 }
@@ -886,7 +914,7 @@ export async function selectFongmiCandidateByAi(globals, name, episode, candidat
   if (manualWork || (focus.date && preferredWork)) {
     candidates.splice(0, candidates.length, ...preferredWork.candidates);
   }
-  if (narrowFocusedCandidates(focus, candidates, manualWork)) return null;
+  if (narrowFocusedCandidates(matchingEpisode, focus, candidates, manualWork, name)) return null;
   if (!candidates.length) return null;
 
   const preferredCandidate = matchFongmiExactEpisodeVersion(matchingEpisode, candidates) ?? (focus.date
