@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { brotliCompressSync } from 'node:zlib';
 import { Globals } from '../../configs/globals.js';
 import { prepareIqiyiFongmiEpisodes, decodeIqiyiConcat, IQIYI_CONCAT_PREFIX } from '../../utils/iqiyi-concat-util.js';
 import { getIqiyiConcatComment } from '../../apis/clients/iqiyi-concat-api.js';
@@ -11,6 +12,7 @@ import { getSourceByKey } from '../../sources/registry.js';
 import { handleFongmiManualCorrection } from '../../apis/clients/fongmi-manual-correction.js';
 import { parseOffsetRules } from '../../utils/offset-util.js';
 import { decodeDanmuWatermark } from '../../utils/watermark-util.js';
+import { hasIqiyiSegmentFailure } from '../../utils/iqiyi-segment-util.js';
 import IqiyiSource from '../../sources/iqiyi.js';
 import { handleRequest } from '../../worker.js';
 
@@ -384,13 +386,38 @@ test('iqiyi keeps its original empty-array fallback on segment request failure',
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'failed' }, { status: 503 }));
   const segment = { url: 'https://cmts.iqiyi.com/bullet/test.br' };
   assert.deepEqual(await source.getEpisodeSegmentDanmu(segment), []);
+  assert.equal(hasIqiyiSegmentFailure(segment), true);
 });
 
 test('valid empty iqiyi segments keep their original behavior', async t => {
   resetConfig();
   const source = new IqiyiSource();
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
-  assert.deepEqual(await source.getEpisodeSegmentDanmu({ url: 'https://cmts.iqiyi.com/bullet/empty.br' }), []);
+  const segment = { url: 'https://cmts.iqiyi.com/bullet/empty.br' };
+  assert.deepEqual(await source.getEpisodeSegmentDanmu(segment), []);
+  assert.equal(hasIqiyiSegmentFailure(segment), false);
+});
+
+test('iqiyi concat returns successful fragments without caching a corrupt fragment', async t => {
+  resetConfig();
+  const source = new IqiyiSource();
+  t.mock.method(source, 'getEpisodeDanmuSegments', async url => ({
+    duration: 100,
+    segmentList: [{ url: `https://cmts.iqiyi.com/bullet/${url === FIRST ? 'valid' : 'corrupt'}.br` }]
+  }));
+  const xml = '<danmu><data><entry><list><bulletInfo><content>正常弹幕</content><showTime>2</showTime><color>ffffff</color></bulletInfo></list></entry></data></danmu>';
+  const valid = brotliCompressSync(Buffer.from(xml));
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(String(url).endsWith('/valid.br') ? valid : Uint8Array.of(255))
+  );
+
+  const response = await getIqiyiConcatComment(ADDRESS, source, 'json', false, true);
+  const data = await response.json();
+  assert.deepEqual(data.comments.map(comment => comment.m), ['正常弹幕']);
+  assert.equal(data.videoDuration, 200);
+  assert.equal(response.headers.get('X-Danmu-Partial'), '1');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(getCommentCache(ADDRESS), null);
 });
 
 test('concat reuses original manual correction and applies current offset rules even on cached responses', async t => {
